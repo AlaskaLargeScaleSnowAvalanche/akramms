@@ -1,10 +1,12 @@
 import pathlib,os
 import statistics
+import gridfill
 import numpy as np
 import shapely
 import akfigs
 import matplotlib.pyplot as plt
 import matplotlib.patheffects
+import scipy.ndimage
 
 import akramms.experiment.aksc5 as expmod
 #import akramms.experiment.aksc5c as expmod
@@ -133,9 +135,23 @@ def main():
     ax.set_extent(map_extent.xxyy, map_crs)
 
     diff_data = fut_data - past_data
+    mask_out = np.isnan(diff_data)
+
+    diff_data_masked = np.ma.masked_invalid(diff_data)
+    mask = diff_data_masked.mask
+    print('xxxxxxxxxxxxx ', diff_data_masked.shape)
+    diff_data, converged = gridfill.fill(diff_data_masked, 1, 0, .1)
+#    print('xxxxxxxxxxxxx ', diff_data_masked.shape, type(diff_data_masked))
+#    diff_data = diff_data_masked.data
+#    diff_data[diff_data_masked.mask] = np.nan
+    print('xxxxxxxxxxxxx ', diff_data.shape)
+    diff_data = scipy.ndimage.gaussian_filter(diff_data, sigma=3)
+    diff_data[mask] = np.nan
+    print('xxxxxxxxxxxxx ', diff_data.shape)
+
 #    diff_data = fut_data
 #    diff_data = -past_data
-    print('vmin vmax ', np.min(diff_data), np.max(diff_data))
+    print('vmin vmax ', np.nanmin(diff_data), np.nanmax(diff_data))
 
     cmap,_,_ = cptutil.read_cpt('palettes/seismic.cpt', reverse=False)
     fut_crs = cartopyutil.crs(fut_grid.wkt)
@@ -156,7 +172,7 @@ def main():
     pcm = ax.pcolormesh(
         fut_grid.centersx, fut_grid.centersy, diff_data,
         rasterized=True,
-        transform=fut_crs, cmap=cmap, vmin=-250, vmax=250, alpha=0.6)
+        transform=fut_crs, cmap=cmap, vmin=-100, vmax=100, alpha=0.6)
 
 
     akfigs.plot_cities(ax, 'anchorage', only={'Anchorage'},
@@ -173,11 +189,11 @@ def main():
     # ---------- The colorbar
     fig,axs = plt.subplots(
         nrows=1,ncols=1,
-        figsize=(8.5,3.5))
+        figsize=(8.5,2.7))
     cbar_ax = axs
-    cbar = fig.colorbar(pcm, ax=cbar_ax, ticks=[-250,0,250])
-    cbar.ax.set_yticklabels(['-250', '0 $kg/m^2$', '250'])
-    cbar.ax.tick_params(labelsize=12)
+    cbar = fig.colorbar(pcm, ax=cbar_ax, ticks=[-100,0,100])
+    cbar.ax.set_yticklabels(['-100', '0 $kg/m^2$', '100'])
+    cbar.ax.tick_params(labelsize=8)
     cbar_ax.remove()   # https://stackoverflow.com/questions/40813148/save-colorbar-for-scatter-plot-separately
 
     ofname = pathlib.Path('snow_fut-past_sc_cbar.pdf')

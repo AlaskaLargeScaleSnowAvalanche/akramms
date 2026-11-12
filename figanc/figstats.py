@@ -124,7 +124,7 @@ def main():
     #    return
         _vmin = np.nanmin(stat_data)
         _vmax = np.nanmax(stat_data)
-        print('vmin vmax ', _vmin, _vmax)
+        print(f'{ofname}: vmin vmax ', _vmin, _vmax)
         pcm_stat = ax.pcolormesh(
             stat_grid.centersx, stat_grid.centersy, stat_data,
             alpha=0.9,
@@ -170,7 +170,10 @@ def main():
         fig,axs = plt.subplots(
             nrows=1,ncols=1,
     #        subplot_kw={'projection': map_crs},
-            figsize=(60/25.4,60/25.4))
+#            figsize=(60/25.4,60/25.4))
+#            figsize=(3.5,3.5))
+#            figsize=(2.33, 2.33))
+            figsize=(2.0, 2.0))
         cbar_ax = axs
         cbar = fig.colorbar(pcm_stat, ax=cbar_ax, ticks=ticks)
         labels = cbar.ax.set_yticklabels(ticklabels)
@@ -263,6 +266,8 @@ def main():
 
     # Snow difference
     plot_fig(stat_grid, data[('30', 'fut', 'snowfull')] - data[('30', 'past', 'snowfull')], diff_cmap_snow, -100, 100, 'snow_fut-past.pdf', [0], ['0'])
+    plot_fig(stat_grid, data[('30', 'fut', 'snowfull')], abs_cmap, 0, 900, 'snow_fut.pdf', [0], ['0'])
+    plot_fig(stat_grid, data[('30', 'past', 'snowfull')], abs_cmap, 0, 900, 'snow_past.pdf', [0], ['0'])
 
     # Baseline
     plot_fig(stat_grid, data[('30', 'past', 'extent040')], abs_cmap, 0., 100, 'stats_past_30_extent040_baseline.pdf', [0,20,40,60,80,100], ['0%', '20', '40', '60', '80', '100%'])
