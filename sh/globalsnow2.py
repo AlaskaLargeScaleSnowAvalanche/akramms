@@ -46,80 +46,91 @@ def main():
     marginI = 2    # Two I gridcells on either side of boundary
 
     # ---------- Set up subsets of gridW and gridI on a tile
-    for idom,jdom in [(30,30)]:
-
-        gridTW = gridD.sub(idom, jdom, gridW.dx, gridW.dy, margin=True)
-        gridTI = gridD.sub(idom, jdom, gridI.dx, gridI.dy, margin=True)
-
-        # Upper-left origin of tile in W indices
-        tw0i = int(round((gridTW.x0 - gridW.x0) / gridW.dx))
-        tw0j = gridW.ny - int(round((gridTW.y0 - gridW.y0) / gridW.dy))
-
-        print('tw0j tw0i ', tw0j, tw0i)
-
-        ntwi = int(round((gridTW.x1 - gridTW.x0) / gridTW.dx))
-        ntwj = int(round((gridTW.y1 - gridTW.y0) / gridTW.dy))
-
-        # Upper-left origin of tile in I indices
-        ti0i = int(round((gridTI.x0 - gridI.x0) / gridI.dx))
-        ti0j = gridI.ny - int(round((gridTI.y0 - gridI.y0) / gridI.dy))
-        print('ti0 ', ti0j, ti0i)
-
-        # Extract DEM for this tile (with margin)
-        vrt_fname = d_ifsar.ifsar_vrt('DTM')
-
-#        ds = gdal.Open(vrt_fname)
-#        band = ds.GetRasterBand(1)
-#        nd = band.GetNoDataValue()
-#        print(nd)
-#        return
-
-        options = gdal.WarpOptions(
-            format="MEM",
-            xRes=resI, yRes=resI, resampleAlg=gdal.GRA_Cubic,
-            dstSRS=gridTI.wkt, outputBounds=gridTI.extent().xyxy)
-        dem_ds = gdal.Warp("", vrt_fname, options=options)
-        dem_nd = dem_ds.GetRasterBand(1).GetNoDataValue()
-        dem = dem_ds.ReadAsArray()
-        dem[dem == dem_nd] = np.nan
-
-
-
-        #  Create a master data structure
-        # Gridcells overlapping between (jW0,iW0) and (jW1,jW1) gridcells:
-        # [i0:i1, j0:j1] = array
-        # Columns: jWA,iWA,jWB,iWB, j0,j1,i0,i1,  DEM
+    for jdom in range(0,gridD.ny):
         rows = list()
-        for jtw in range(0,ntwj-1):
-            jW = tw0j + jtw        # Index of this W gridcell in overall gridW
-            if jW < 0:
-                continue
-            for itw in range(0,ntwi-1):
-                iW = tw0i + itw
-                if iW < 0:
+        ofname = f'dem_downscale_objective_{jdom:02d}.pik.gz'
+        for idom in range(0,gridD.nx):
+            print(f'Tile: {idom},{jdom}')
+
+            gridTW = gridD.sub(idom, jdom, gridW.dx, gridW.dy, margin=True)
+            gridTI = gridD.sub(idom, jdom, gridI.dx, gridI.dy, margin=True)
+
+            # Upper-left origin of tile in W indices
+            tw0i = int(round((gridTW.x0 - gridW.x0) / gridW.dx))
+            tw0j = gridW.ny - int(round((gridTW.y0 - gridW.y0) / gridW.dy))
+
+#            print('tw0j tw0i ', tw0j, tw0i)
+
+            ntwi = int(round((gridTW.x1 - gridTW.x0) / gridTW.dx))
+            ntwj = int(round((gridTW.y1 - gridTW.y0) / gridTW.dy))
+
+            # Upper-left origin of tile in I indices
+            ti0i = int(round((gridTI.x0 - gridI.x0) / gridI.dx))
+            ti0j = gridI.ny - int(round((gridTI.y0 - gridI.y0) / gridI.dy))
+#            print('ti0 ', ti0j, ti0i)
+
+            # Extract DEM for this tile (with margin)
+            vrt_fname = d_ifsar.ifsar_vrt('DTM')
+
+    #        ds = gdal.Open(vrt_fname)
+    #        band = ds.GetRasterBand(1)
+    #        nd = band.GetNoDataValue()
+    #        print(nd)
+    #        return
+
+            options = gdal.WarpOptions(
+                format="MEM",
+                xRes=resI, yRes=resI, resampleAlg=gdal.GRA_Cubic,
+                dstSRS=gridTI.wkt, outputBounds=gridTI.extent().xyxy)
+            dem_ds = gdal.Warp("", vrt_fname, options=options)
+            dem_nd = dem_ds.GetRasterBand(1).GetNoDataValue()
+            dem = dem_ds.ReadAsArray()
+            dem[dem == dem_nd] = np.nan
+            dem[dem == 0] = np.nan
+
+
+
+            #  Create a master data structure
+            # Gridcells overlapping between (jW0,iW0) and (jW1,jW1) gridcells:
+            # [i0:i1, j0:j1] = array
+            # Columns: jWA,iWA,jWB,iWB, j0,j1,i0,i1,  DEM
+            for jtw in range(0,ntwj-1):
+                jW = tw0j + jtw        # Index of this W gridcell in overall gridW
+                if jW < 0:
                     continue
+                for itw in range(0,ntwi-1):
+                    iW = tw0i + itw
+                    if iW < 0:
+                        continue
 
-                # This gridcell and the cell below
-                jj = (jW+1) * dW_dIj    # Bottom row of I cells
-                jjii = (jj-marginI, jj+marginI, iW*dW_dIj, (iW+1)*dW_dIj)
-                dix = np.s_[jjii[0]-ti0j:jjii[1]-ti0j, jjii[2]-ti0i:jjii[3]-ti0i]
-                row = (jW, iW, jW+1, iW) + jjii + (dix,)
-                print(row)
-                rows.append(row)
+                    # This gridcell and the cell below
+                    jj = (jW+1) * dW_dIj    # Bottom row of I cells
+                    jjii = (jj-marginI, jj+marginI, iW*dW_dIj, (iW+1)*dW_dIj)
+                    dix = np.s_[jjii[0]-ti0j:jjii[1]-ti0j, jjii[2]-ti0i:jjii[3]-ti0i]
+                    row = (jW, iW, jW+1, iW) + jjii + (dix, dem[dix])
+#                    print(row)
+                    rows.append(row)
 
 
-                # This gridcell and the cell to the right
-                ii = (iW+1) * dW_dIi    # Bottom row of I cells
-                jjii = (jW*dW_dIj, (jW+1)*dW_dIj, ii-marginI, ii+marginI)
-                dix = np.s_[jjii[0]-ti0j:jjii[1]-ti0j, jjii[2]-ti0i:jjii[3]-ti0i]
-                row = (jW, iW, jW+1, iW) + jjii + (dix, dem[dix])
-                print(row)
-                rows.append(row)
+                    # This gridcell and the cell to the right
+                    ii = (iW+1) * dW_dIi    # Bottom row of I cells
+                    jjii = (jW*dW_dIj, (jW+1)*dW_dIj, ii-marginI, ii+marginI)
+                    dix = np.s_[jjii[0]-ti0j:jjii[1]-ti0j, jjii[2]-ti0i:jjii[3]-ti0i]
+                    row = (jW, iW, jW, iW+1) + jjii + (dix, dem[dix])
+#                    print(row)
+                    rows.append(row)
 
 
         # Done with this idom,jdom tile
         df = pd.DataFrame(rows, columns=('jWA', 'iWA', 'jWB', 'iWB', ' j0', 'j1', 'i0', 'i1', 'dix', 'dem'))
-        df.to_pickle('x.pik.gz')
+#        df.dem.map(print)
+#        x = df.iloc[0].dem
+#        print(x)
+#        print(type(x))
+#        return
+        df = df[df.dem.map(lambda dem: not np.isnan(dem).all())]    # Elimiate null boundaries
+        print(df)
+        df.to_pickle(ofname)
     return
 
 
