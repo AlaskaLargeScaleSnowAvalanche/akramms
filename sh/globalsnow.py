@@ -1,6 +1,8 @@
 import os
 import numpy as np
 import pyproj
+import pandas as pd
+import geopandas
 from akramms import config
 import akramms.experiment.aksc5c as expmod
 from uafgi.util import wrfutil,gisutil,gdalutil
@@ -13,14 +15,16 @@ root = config.HARNESS / 'prj' / 'globalsnow'
 def main():
     # Grid of 30km tiles
     gridD = expmod.gridD
-    idom,jdom = (113,26)    # Juneau
+    idom,jdom = (113,45)    # Juneau
     # Get a tile
-#    gridI = gridD.sub(idom, jdom, expmod.resolution, expmod.resolution, margin=True)
+    gridI0 = gridD.sub(idom, jdom, expmod.resolution, expmod.resolution, margin=True)
 
 
 
     # Outline of the tile... in gridI.wkt CRS
     tile_poly_I = gridD.poly(idom,jdom, margin=True)
+    gdfI = geopandas.GeoDataFrame(geometry=[tile_poly_I], crs=gridI0.wkt)
+
 
     # Extract DEM for this tile (with margin)
     dem_fname = root / 'dem' / 'dem_{idom:03d}_{jdom:03d}'
@@ -33,11 +37,16 @@ def main():
 
 
 
-
-
     # WRF grid (4km)
     geo_nc = config.HARNESS / 'data/waigl/wrf_era5/04km/invar/geo_em.d02.nc'
     gridW = wrfutil.wrf_info(geo_nc)
+#    print(gridW.wkt)
+#    return
+
+#    gdfW = gdfI.to_crs(gridW.wkt)    # Reproject
+#    print(gdfI)
+#    print(gdfW)
+#    return
 
 
     delr = np.abs(gridW.dx) * np.ones(gridW.nx, dtype=float)    # Column spacing along row
@@ -52,14 +61,20 @@ def main():
         yoff = GT[3]
         north_up = False    # Flopy does not support directly; we will have to flipup() the data
     fpgridW = flopy.discretization.structuredgrid.StructuredGrid(
-        delc, delr,
+        delc=delc, delr=delr,
         top=np.ones(gridW.shape),
         botm=np.zeros(gridW.shape).reshape((1,) + gridW.shape),
-        xoff=GT[0], yoff=yoff,
+#        xoff=GT[0], yoff=yoff,
+        xoff=GT[0], yoff=gridW.y1,
         angrot=0)
     # --------------------------------------
+    print('W: x0 x1 ', gridW.x0, gridW.x1)
+    print('W ', GT)
+    print('Wnx ', gridW.nx, gridW.ny)
+    print('W: y0 y1 ', gridW.y0, gridW.y1)
+    print('gridW ', gridW)
 
-    trans = pyproj.Transformer.from_crs(gridI.wkt, gridW.wkt, always_xy=True)
+    trans = pyproj.Transformer.from_crs(gridI.wkt, gridW.wkt)#, always_xy=True)
 
 
 #    print(fpgridW.get_cell_vertices(0,0))

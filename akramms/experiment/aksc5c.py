@@ -59,7 +59,7 @@ gridD = gisutil.DomainGrid(
     config.roots.syspath('{DATA}/fischer/AlaskaBounds.shp'),
     domain_size, domain_margin)
 
-# One of the "Juneau" domains has coordinates (ix,iy) = (113,26)
+# One of the "Juneau" domains has coordinates (ix,iy) = (113,45)
 
 # /vzip/ is a GDAL thing for shapefiles contained in .zip
 
