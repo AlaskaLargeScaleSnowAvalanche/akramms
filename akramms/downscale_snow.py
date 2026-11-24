@@ -5,13 +5,15 @@ import numpy as np
 import pandas as pd
 import rtree,math
 from osgeo import gdalconst,gdal
-from uafgi.util import wrfutil,gdalutil,lapseutil,filterutil
+from uafgi.util import wrfutil,gdalutil,gisutil,lapseutil,filterutil
 from akramms import config,process_tree
 from akramms.util import paramutil,harnutil,arcgisutil
 from uafgi.util import make
 from akramms import params
 import scipy.ndimage
 import gridfill
+from akramms import d_ifsar
+import shapely
 
 """Rules to prepare the snow field for direct use in determining snow depth for PRAs."""
 
@@ -108,6 +110,19 @@ def extract_snow(snowfile_vrt, poly, ofname, sanity_check=True):
     subprocess.run(cmd, check=True)
 
 # ------------------------------------------------------------------
+def read_wrfdem(geo_nc):
+    # Get the DEM
+    gridW,wrfdemW,wrfdemW_nd = wrfutil.read(geo_nc, 'HGT_M', geo_nc)
+    wrfdemW = wrfdemW[0,:,:]    # Eliminate zombie dimension
+
+    # Standardize no North-Up as with all our other data files and tiff
+#    print('wrfdemW shape ', wrfdemW.shape)
+    if gridW.dy > 0:
+        wrfdemW = np.flipud(wrfdemW)
+        gridW = gridW.flipud()
+
+    return gridW, wrfdemW, wrfdemW_nd
+
 functools.lru_cache()
 def r_distance_from_coast(wrf_geo_nc, ofname):
     """Computes the distance of every WRF gridcell from the coast
@@ -122,9 +137,11 @@ def r_distance_from_coast(wrf_geo_nc, ofname):
         #sx3_dir = config.roots.syspath('{DATA}/lader/sx3')
         #wrf_geo_nc = os.path.join(sx3_dir, 'geo_southeast.nc')
 
-        gridA = wrfutil.wrf_info(wrf_geo_nc)
-        wrfdemA,wrfdemA_nodata = wrfutil.read_raw(wrf_geo_nc, 'HGT_M')    # North-up
-        wrfdemA = wrfdemA[0,:,:]    # (y,x)
+        gridA,wrfdemA,wrfdemA_nodata = read_wrfdem(wrf_geo_nc)
+
+#        gridA = wrfutil.wrf_info(wrf_geo_nc)
+#        wrfdemA,wrfdemA_nodata = wrfutil.read_raw(wrf_geo_nc, 'HGT_M')    # North-up
+#        wrfdemA = wrfdemA[0,:,:]    # (y,x)
 
         # Turn ocean gridcells with little islands into pure ocean
         wrfdemA[np.abs(wrfdemA) < 10] = 0
@@ -448,7 +465,7 @@ def downscale_sx3_with_lapse(sx3_files, geo_nc, distance_from_coastA_tif, dem_ti
 
 #rule = select_sx3_rule(
 #    '/home/efischer/prj/juneau1',
-#    '/home/efischer/av/data/outputs/sx3/ccsm_sx3_1981_2010.nc',
+#    '/home/efischer/av/outputs/sx3/ccsm_sx3_1981_2010.nc',
 #    '/home/efischer/av/data/lader/sx3/geo_southeast.nc')
 #rule.action(None)
 
@@ -497,15 +514,18 @@ def downscale_acsnow_with_sclapse(snow_tif, geo_nc, dem_tif, ofname, debug=True,
     acsnowI_tif = ofname.with_name('{}_acsnowI.tif'.format(ofname.with_suffix('').parts[-1]))
 
     # ======================== LAPSE RATE
-    # Compute local gridded lapse rate on A grid
-    wrfdemgridA,wrfdemA,wrfdemA_nd = wrfutil.read(geo_nc, 'HGT_M', geo_nc)
-    wrfdemA = wrfdemA[0,:,:]    # Eliminate zombie dimension
 
-    # Standardize no North-Up as with all our other data files and tiff
-    print('wrfdemA shape ', wrfdemA.shape)
-    if wrfdemgridA.dy > 0:
-        wrfdemA = np.flipud(wrfdemA)
-        wrfdemgridA = wrfdemgridA.flipud()
+    wrfdemgridA,wrfdemA,wrfdemA_nd = read_wrfdem(geo_nc)
+
+#    # Compute local gridded lapse rate on A grid
+#    wrfdemgridA,wrfdemA,wrfdemA_nd = wrfutil.read(geo_nc, 'HGT_M', geo_nc)
+#    wrfdemA = wrfdemA[0,:,:]    # Eliminate zombie dimension
+#
+#    # Standardize no North-Up as with all our other data files and tiff
+#    print('wrfdemA shape ', wrfdemA.shape)
+#    if wrfdemgridA.dy > 0:
+#        wrfdemA = np.flipud(wrfdemA)
+#        wrfdemgridA = wrfdemgridA.flipud()
 
 
 #    print('wrfdemgridA dx dy ', wrfdemgridA.dx, wrfdemgridA.dy)
@@ -634,3 +654,285 @@ def downscale_acsnow_with_sclapse(snow_tif, geo_nc, dem_tif, ofname, debug=True,
     gdalutil.write_raster(ofname, gridI, acsnowI, acsnowA_nd, type=gdal.GDT_Float32)
 
 
+
+# ===============================================================================
+
+
+def _read_grids(agg3_fname, resI):
+    gridW,_,_ = gdalutil.read_raster(agg3_fname, data=False)
+
+
+    # Hi-res grid: 5m, on WRF CRS
+    GT = list(gridW.geotransform)
+    GT[1] = resI * np.sign(gridW.geotransform[1])       # dx
+    GT[5] = resI * np.sign(gridW.geotransform[5])    # dy
+    nxI = int(np.round((gridW.x1 - gridW.x0) / resI))
+    nyI = int(np.round((gridW.y1 - gridW.y0) / resI))
+    gridI = gisutil.RasterInfo(gridW.wkt, nxI, nyI, GT)
+
+    # ---------- Set up tiles
+    # Set up tiles
+    index_region = gridW.bounding_box()
+    gridD = gisutil.DomainGrid(
+        gridW.wkt, index_region, (40000,40000), (4000,4000), round=False)
+
+
+    print('============ Grids ', gridW.dy, gridI.dy, gridD.dy)
+
+    oroot = agg3_fname.parts[-1][:-4]
+    odir = config.HARNESS / 'outputs' / 'downscale_objective' / oroot
+    row_files = [odir / f'{oroot}_{j:02d}.pik.gz' for j in range(gridD.ny)]
+
+    return gridW, gridI, gridD, row_files
+
+
+def r_downscale_objective(agg3_fname, resI=10):
+    """Prepares files for a global (full WRF Domain) downscaling objective function.
+    agg3_fname:  .tif
+        Name of .tif file containing 3-day average snowfall in WRF grid
+    """
+
+    gridW, gridI, gridD, outputs = _read_grids(agg3_fname, resI)
+
+    def action(tdir):
+        # WRF grid (4km)
+#        geo_nc = config.HARNESS / 'data/waigl/wrf_era5/04km/invar/geo_em.d02.nc'
+#        gridW = wrfutil.wrf_info(geo_nc)
+
+        gridW, gridI, gridD = _read_grids(agg3_fname, resI)
+        marginI = 2    # Two I gridcells on either side of boundary
+        # Ratio between grids
+        dW_dIi = int(round(gridW.dx / gridI.dx))
+        dW_dIj = int(round(gridW.dy / gridI.dy))
+
+
+        def _linestring(i0, j0, i1, j1):
+            iis = np.array([i0,i1])
+            jjs = np.array([j0,j1])
+            xs,ys = gridI.to_xy(iis,jjs, center=False)
+            return (xs, ys)    # Best format to transform later in matplotlib
+
+#            xy0 = gridI.to_xy(i0,j0, center=False)
+#            xy1 = gridI.to_xy(i1,j1, center=False)
+#            return shapely.LineString([xy0, xy1])
+
+        # ---------- Set up subsets of gridW and gridI on a tile
+        for jdom,ofname in zip(range(0,gridD.ny), outputs):
+#            if jdom<2:
+#                continue    # DEBUG
+            rows = list()
+#            ofname = pathlib.Path(f'dem_downscale_objective_{jdom:02d}.pik.gz')
+            for idom in range(0,gridD.nx):
+                print(f'Tile: {idom},{jdom}')
+
+                gridTW = gridD.sub(idom, jdom, gridW.dx, gridW.dy, margin=True)
+                gridTI = gridD.sub(idom, jdom, gridI.dx, gridI.dy, margin=True)
+
+                # Upper-left origin of tile in W indices
+                tw0i = int(round((gridTW.x0 - gridW.x0) / gridW.dx))
+                tw0j = gridW.ny - int(round((gridTW.y0 - gridW.y0) / gridW.dy))
+
+#                print('tw0j tw0i ', tw0j, tw0i)
+
+
+                ntwi = int(round((gridTW.x1 - gridTW.x0) / gridTW.dx))
+                ntwj = int(round((gridTW.y1 - gridTW.y0) / gridTW.dy))
+
+                # Upper-left origin of tile in I indices
+ #               ti0i = int(round((gridTI.x0 - gridI.x0) / gridI.dx))
+ #               ti0j = gridI.ny - int(round((gridTI.y0 - gridI.y0) / gridI.dy))
+                ti0j = tw0j * dW_dIj
+                ti0i = tw0i * dW_dIi
+  #              print('ti0 ', ti0j, ti0i)
+  #              return
+
+                # Extract DEM for this tile (with margin)
+                vrt_fname = d_ifsar.ifsar_vrt('DTM')
+
+        #        ds = gdal.Open(vrt_fname)
+        #        band = ds.GetRasterBand(1)
+        #        nd = band.GetNoDataValue()
+        #        print(nd)
+        #        return
+
+                options = gdal.WarpOptions(
+                    format="MEM",
+                    xRes=resI, yRes=resI, resampleAlg=gdal.GRA_Cubic,
+                    dstSRS=gridTI.wkt, outputBounds=gridTI.extent().xyxy)
+                dem_ds = gdal.Warp("", vrt_fname, options=options)
+                dem_nd = dem_ds.GetRasterBand(1).GetNoDataValue()
+                dem = dem_ds.ReadAsArray()
+                dem[dem == dem_nd] = np.nan
+                dem[dem == 0] = np.nan
+#                print('sssssssssssssss ', dem.shape[0]*dem.shape[1] - np.sum(np.isnan(dem)))
+
+
+                #  Create a master data structure
+                # Gridcells overlapping between (jW0,iW0) and (jW1,jW1) gridcells:
+                # [i0:i1, j0:j1] = array
+                # Columns: jWA,iWA,jWB,iWB, j0,j1,i0,i1,  DEM
+                for jtw in range(0,ntwj-1):
+                    jW = tw0j + jtw        # Index of this W gridcell in overall gridW
+                    if jW < 0:
+                        continue
+                    for itw in range(0,ntwi-1):
+                        iW = tw0i + itw
+                        if iW < 0:
+                            continue
+
+                        # This gridcell and the cell below
+                        jj = (jW+1) * dW_dIj    # Bottom row of I cells
+                        jjii = (jj-marginI, jj+marginI, iW*dW_dIj, (iW+1)*dW_dIj)
+                        segment = _linestring(iW*dW_dIj, jj, (iW+1)*dW_dIj, jj)    # Used to dispaly
+                        dix = np.s_[jjii[0]-ti0j:jjii[1]-ti0j, jjii[2]-ti0i:jjii[3]-ti0i]
+
+                        ddd = dem[dix]
+#                        print(dix, type(dem), dem.shape, dem[dix].shape)
+#                        print('ddd ', ddd.shape, ddd.shape[0]*ddd.shape[1] - np.sum(np.isnan(ddd)))
+
+                        row = (jW, iW, jW+1, iW) + jjii + (segment, dix, dem[dix])
+    #                    print(row)
+                        rows.append(row)
+
+
+                        # This gridcell and the cell to the right
+                        ii = (iW+1) * dW_dIi    # Bottom row of I cells
+                        jjii = (jW*dW_dIj, (jW+1)*dW_dIj, ii-marginI, ii+marginI)
+                        segment = _linestring(ii, jW*dW_dIj, ii, (jW+1)*dW_dIj)
+                        dix = np.s_[jjii[0]-ti0j:jjii[1]-ti0j, jjii[2]-ti0i:jjii[3]-ti0i]
+                        row = (jW, iW, jW, iW+1) + jjii + (segment, dix, dem[dix])
+    #                    print(row)
+                        rows.append(row)
+
+
+            # Done with this idom,jdom tile
+            df = pd.DataFrame(rows, columns=('jWA', 'iWA', 'jWB', 'iWB', ' j0', 'j1', 'i0', 'i1', 'segment', 'dix', 'dem'))
+    #        df.dem.map(print)
+    #        x = df.iloc[0].dem
+    #        print(x)
+    #        print(type(x))
+    #        return
+            print('xxxxxxxxxx ', df.dem.map(lambda demx: not np.isnan(demx).all()))
+            df = df[df.dem.map(lambda demx: not np.isnan(demx).all())]    # Elimiate null boundaries
+            print(df)
+            os.makedirs(ofname.parents[0], exist_ok=True)
+
+            tfname = str(ofname) + '.tmp.gz'
+            print('Writing to ', tfname)
+            df.to_pickle(tfname)
+
+            try:
+                os.remove(ofname)
+            except FileNotFoundError:
+                pass
+            os.rename(tfname, ofname)
+
+
+    return make.Rule(action, [agg3_fname], outputs)
+
+
+def r_consolidate_objective(agg3_fname, resI=10):
+    oroot = agg3_fname.parts[-1][:-4]
+    ofname = config.HARNESS / 'outputs' / 'downscale_objective' / f'{oroot}.pik.gz'
+    gridW, gridI, gridD, inputs = _read_grids(agg3_fname, resI)
+
+    def action(tdir):
+        dfs = [_read(ifname) for ifname in inputs]
+        df = pd.concat(dfs)
+
+
+        # Write it out atomically
+        tfname = str(ofname) + '.tmp.gz'
+        df.to_pickle(tfname)
+
+        try:
+            os.remove(ofname)
+        except FileNotFoundError:
+            pass
+        os.rename(tfname, ofname)
+
+        print(df)
+
+
+    return make.Rule(action, inputs, [ofname])
+
+
+
+
+
+def _read(ifname):
+    print(f'Reading {ifname}')
+    return pd.read_pickle(ifname)
+
+class NoDownscale:
+    def __init__(self, geo_nc, agg3_fname, elev0, elev1, lapse_rate=0):
+        self.gridW,self.snow,snow_nd = gdalutil.read_raster(agg3_fname, data=True)
+        self.snow[self.snow == snow_nd] = np.nan
+
+        _gridW, wrfdemW, wrfdemW_nd = read_wrfdem(geo_nc)
+        wrfdemW[wrfdemW==wrfdemW_nd] = np.nan
+        self.wrfdemW = wrfdemW
+        self.elev0 = elev0
+        self.elev1 = elev1
+        self.lapse_rate = lapse_rate
+
+    def __call__(self, jW, iW, dem):
+        """dem:
+            Hi-res DEM of gridcells that overlap
+        """
+        osnow = np.copy(dem)
+
+        elev0 = self.wrfdemW[jW,iW]
+        snow0 = self.snow[jW,iW]
+
+        # Only count on high elevations
+        dem2 = np.copy(dem)
+#        dem2[dem2 < 2000] = np.nan
+        dem2[dem2 < self.elev0] = np.nan
+        dem2[dem2 >= self.elev1] = np.nan
+
+        osnow = snow0 + (dem2 - elev0) * self.lapse_rate    # np.array
+
+#        osnow = np.full(dem.shape, np.nan)
+#        sel = np.logical_not(np.isnan(dem))
+#        osnow[sel] = snow0 - 
+        return osnow
+
+class Objective:
+    """Downscaling Objective Function"""
+    def __init__(self, geo_nc, agg3_fname):
+
+        self.gridW = wrfutil.wrf_info(geo_nc)
+
+        self.agg3_fname = agg3_fname
+        iroot = agg3_fname.parts[-1][:-4]
+        ifname = config.HARNESS / 'outputs' / 'downscale_objective' / f'{iroot}.pik.gz'
+
+        print(f'Reading {ifname}')
+        df = pd.read_pickle(ifname)
+
+        self.df = df
+
+    def evaluate(self, ds_fn):
+        ss = 0    # Sum of square error
+        for ix,tup in enumerate(self.df.itertuples(index=False)):
+#            if ix%1000 == 0:
+#                print(f'Evaluating Row {ix} of {len(self.df)}')
+
+            # Compensate for extra rows in output that should not be there.
+            if (tup.jWA >= self.gridW.ny) or (tup.iWA >= self.gridW.nx) or\
+               (tup.jWB >= self.gridW.ny) or (tup.iWB >= self.gridW.nx):
+                continue
+
+            snowA = ds_fn(tup.jWA, tup.iWA, tup.dem)
+            snowB = ds_fn(tup.jWB, tup.iWB, tup.dem)
+            diff = snowB - snowA
+            ss += np.nansum(diff * diff)
+        return ss
+
+
+#      jWA  iWA  jWB  iWB      j0  ...     i0     i1                                            segment                                                dix                                                dem
+#4298  450  173  451  173  180398  ...  69200  69600  ([-161096.97884354682, -157096.97884354682], [...  (slice(3998, 4002, None), slice(1600, 2000, No...  [[nan, nan, nan, nan, nan, nan, nan, nan, nan,...
+#4299  450  173  450  174  180000  ...  69598  69602  ([-157096.97884354682, -157096.97884354682], [...  (slice(3600, 4000, None), slice(1998, 2002, No...  [[nan, nan, nan, nan], [nan, nan, nan, nan], [...
+#4301  450  174  450  175  180000  ...  69998  70002  ([-153096.97884354682, -153096.97884354682], [...  (slice(3600, 4000, None), slice(2398, 2402, No...  [[nan, nan, nan, nan], [nan, nan, nan, nan], [...
+#4302  450  175  451  175  180398  ...  70000  70400  ([-153096.97884354682, -149096.97884354682], [...  (slice(3998, 4002, None), slice(2400, 2800, No...  [[nan, nan, nan, nan, nan, nan, nan, nan, nan,...
