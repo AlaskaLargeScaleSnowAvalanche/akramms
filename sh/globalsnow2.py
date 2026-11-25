@@ -16,30 +16,75 @@ import scipy.optimize
 
 from akramms import parse
 
-root = config.HARNESS / 'prj' / 'globalsnow'
-agg3_fname = config.HARNESS / 'outputs/wrf_era5_agg3/acsnow_agg3_4km_1940_2023_030.tif'
+past_geo = config.HARNESS / 'data/waigl/wrf_era5/04km/invar/geo_em.d02.nc'
+past_data = config.HARNESS / 'outputs/wrf_era5_agg3'
 
-def main0():
+fut_geo = config.HARNESS / 'data/hutton/wrf_fut/geo_em_files/geo_em_4km.nc'
+fut_data = config.HARNESS / 'outputs/wrf_fut_agg3'
+
+geo_and_data = [
+    (past_geo, past_data / 'acsnow_agg3_4km_1940_2023_010.tif'),
+    (past_geo, past_data / 'acsnow_agg3_4km_1940_2023_030.tif'),
+    (past_geo, past_data / 'acsnow_agg3_4km_1940_2023_100.tif'),
+    (past_geo, past_data / 'acsnow_agg3_4km_1940_2023_300.tif'),
+
+    (fut_geo, fut_data / 'acsnow_agg3_4km_1979_2008_010.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_1979_2008_030.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_1979_2008_100.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_1979_2008_300.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_1979_2100_010.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_1979_2100_030.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_1979_2100_100.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_1979_2100_300.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_2009_2038_010.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_2009_2038_030.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_2009_2038_100.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_2009_2038_300.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_2039_2068_010.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_2039_2068_030.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_2039_2068_100.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_2039_2068_300.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_2069_2098_010.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_2069_2098_030.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_2069_2098_100.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_2069_2098_300.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_2070_2099_010.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_2070_2099_030.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_2070_2099_100.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_2070_2099_300.tif'),
+]
+
+geo_and_data = geo_and_data[:1]
+
+def main():
     resI = 10
 
     makefile = make.Makefile()
-    rule = downscale_snow.r_downscale_objective(agg3_fname, resI=resI)
-    makefile.add(rule)
 
-    rule = downscale_snow.r_consolidate_objective(agg3_fname, resI=resI)
-    print(rule)
-    makefile.add(rule)
+    for geo_nc, agg3_fname in geo_and_data:
+
+
+        rule = downscale_snow.r_downscale_objective(agg3_fname, resI=resI)
+        makefile.add(rule)
+
+        rule = downscale_snow.r_consolidate_objective(agg3_fname, resI=resI)
+        makefile.add(rule)
+
+        rule = downscale_snow.r_lapse_curve(geo_nc, agg3_fname)
+        makefile.add(rule)
+
+        print(rule)
 
     makefile.generate('globalsnow2.mk', run=True, ncpu=1)
 
 
 
 
-def main():
+def mainxxx():
     geo_nc = config.HARNESS / 'data/waigl/wrf_era5/04km/invar/geo_em.d02.nc'
     obj = downscale_snow.Objective(geo_nc, agg3_fname)
 
-    def eval_lapse_fn(elev0, elev1):
+    def optimum_lapse(elev0, elev1):
         def eval_lapse(lapse_rate):
             ds_fn = downscale_snow.NoDownscale(geo_nc, agg3_fname, elev0, elev1, lapse_rate)
             return obj.evaluate(ds_fn)
@@ -62,7 +107,7 @@ def main():
 #        print(f'Lapse {lapse_rate:0.3f}: {ss:,}')
 
 main()
-
+#prepare_objectives()
 
 
 

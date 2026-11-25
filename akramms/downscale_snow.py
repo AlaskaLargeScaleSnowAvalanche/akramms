@@ -699,7 +699,7 @@ def r_downscale_objective(agg3_fname, resI=10):
 #        geo_nc = config.HARNESS / 'data/waigl/wrf_era5/04km/invar/geo_em.d02.nc'
 #        gridW = wrfutil.wrf_info(geo_nc)
 
-        gridW, gridI, gridD = _read_grids(agg3_fname, resI)
+#        gridW, gridI, gridD = _read_grids(agg3_fname, resI)
         marginI = 2    # Two I gridcells on either side of boundary
         # Ratio between grids
         dW_dIi = int(round(gridW.dx / gridI.dx))
@@ -723,7 +723,7 @@ def r_downscale_objective(agg3_fname, resI=10):
             rows = list()
 #            ofname = pathlib.Path(f'dem_downscale_objective_{jdom:02d}.pik.gz')
             for idom in range(0,gridD.nx):
-                print(f'Tile: {idom},{jdom}')
+#                print(f'Tile: {idom},{jdom}')
 
                 gridTW = gridD.sub(idom, jdom, gridW.dx, gridW.dy, margin=True)
                 gridTI = gridD.sub(idom, jdom, gridI.dx, gridI.dy, margin=True)
@@ -831,27 +831,53 @@ def r_downscale_objective(agg3_fname, resI=10):
     return make.Rule(action, [agg3_fname], outputs)
 
 
-def r_consolidate_objective(agg3_fname, resI=10):
+# ---------------------------------------------------
+def downscale_objective_fname(agg3_fname):
     oroot = agg3_fname.parts[-1][:-4]
-    ofname = config.HARNESS / 'outputs' / 'downscale_objective' / f'{oroot}.pik.gz'
+    return config.HARNESS / 'outputs' / 'lapse' / f'{oroot}_downobj.pik.gz'
+
+def lapse_fn_fname(agg3_fname):
+    oroot = agg3_fname.parts[-1][:-4]
+    return config.HARNESS / 'outputs' / 'lapse' / f'{oroot})_lapsefn.pik.gz'
+
+# ---------------------------------------------------
+
+
+
+def _pickle_atomic(df, ofname):
+
+    # Write it out atomically
+    tfname = str(ofname) + '.tmp.gz'
+    df.to_pickle(tfname)
+
+    try:
+        os.remove(ofname)
+    except FileNotFoundError:
+        pass
+    os.rename(tfname, ofname)
+
+
+def r_consolidate_objective(agg3_fname, resI=10):
+    ofname = downscale_objective_fname(agg3_fname)
     gridW, gridI, gridD, inputs = _read_grids(agg3_fname, resI)
 
     def action(tdir):
         dfs = [_read(ifname) for ifname in inputs]
         df = pd.concat(dfs)
 
+        _pickle_atomic(df, ofname)
 
-        # Write it out atomically
-        tfname = str(ofname) + '.tmp.gz'
-        df.to_pickle(tfname)
-
-        try:
-            os.remove(ofname)
-        except FileNotFoundError:
-            pass
-        os.rename(tfname, ofname)
-
-        print(df)
+#        # Write it out atomically
+#        tfname = str(ofname) + '.tmp.gz'
+#        df.to_pickle(tfname)
+#
+#        try:
+#            os.remove(ofname)
+#        except FileNotFoundError:
+#            pass
+#        os.rename(tfname, ofname)
+#
+#        print(df)
 
 
     return make.Rule(action, inputs, [ofname])
@@ -864,7 +890,7 @@ def _read(ifname):
     print(f'Reading {ifname}')
     return pd.read_pickle(ifname)
 
-class NoDownscale:
+class LinearLapseDownscale:
     def __init__(self, geo_nc, agg3_fname, elev0, elev1, lapse_rate=0):
         self.gridW,self.snow,snow_nd = gdalutil.read_raster(agg3_fname, data=True)
         self.snow[self.snow == snow_nd] = np.nan
@@ -900,13 +926,14 @@ class NoDownscale:
 
 class Objective:
     """Downscaling Objective Function"""
-    def __init__(self, geo_nc, agg3_fname):
+    def __init__(self, geo_nc, downscale_objective_fname):
 
         self.gridW = wrfutil.wrf_info(geo_nc)
 
         self.agg3_fname = agg3_fname
-        iroot = agg3_fname.parts[-1][:-4]
-        ifname = config.HARNESS / 'outputs' / 'downscale_objective' / f'{iroot}.pik.gz'
+        ifname = downscale_objective_fname
+#        iroot = agg3_fname.parts[-1][:-4]
+#        ifname = config.HARNESS / 'outputs' / 'downscale_objective' / f'{iroot}.pik.gz'
 
         print(f'Reading {ifname}')
         df = pd.read_pickle(ifname)
@@ -930,9 +957,38 @@ class Objective:
             ss += np.nansum(diff * diff)
         return ss
 
-
 #      jWA  iWA  jWB  iWB      j0  ...     i0     i1                                            segment                                                dix                                                dem
 #4298  450  173  451  173  180398  ...  69200  69600  ([-161096.97884354682, -157096.97884354682], [...  (slice(3998, 4002, None), slice(1600, 2000, No...  [[nan, nan, nan, nan, nan, nan, nan, nan, nan,...
 #4299  450  173  450  174  180000  ...  69598  69602  ([-157096.97884354682, -157096.97884354682], [...  (slice(3600, 4000, None), slice(1998, 2002, No...  [[nan, nan, nan, nan], [nan, nan, nan, nan], [...
 #4301  450  174  450  175  180000  ...  69998  70002  ([-153096.97884354682, -153096.97884354682], [...  (slice(3600, 4000, None), slice(2398, 2402, No...  [[nan, nan, nan, nan], [nan, nan, nan, nan], [...
 #4302  450  175  451  175  180398  ...  70000  70400  ([-153096.97884354682, -149096.97884354682], [...  (slice(3998, 4002, None), slice(2400, 2800, No...  [[nan, nan, nan, nan, nan, nan, nan, nan, nan,...
+
+
+def r_lapse_curve(geo_nc, agg3_fname):
+    _downscale_objective_fname = downscale_objective_fname(agg3_fname)
+    ofname = lapse_fn_fname(agg3_fname)
+
+    def action(tdir):
+        obj = downscale_snow.Objective(geo_nc, _downscale_objective_fname)
+
+        def eval_lapse_fn(elev0, elev1):
+            def eval_lapse(lapse_rate):
+                ds_fn = downscale_snow.LinearLapseDownscale(geo_nc, agg3_fname, elev0, elev1, lapse_rate)
+                return obj.evaluate(ds_fn)
+            return eval_lapse
+
+        elev0s = list(np.arange(0,5000,400)) + [10000]
+        elevss = list(zip(elev0s[:-1], elev0s[1:]))
+
+        rows = list()
+        for elev0,elev1 in elevss:
+            eval_lapse = eval_lapse_fn(elev0,elev1)
+
+            res = scipy.optimize.minimize_scalar(
+                eval_lapse, bounds=(0,0.1), method='bounded', tol=.001)
+            rows.append((res.success, res.status, res.fun, res.x, res.nit, res.nfev))
+
+        df = pd.DataFrame(rows, columns=('success', 'status', 'sumsq', 'x', 'nit', 'nfev'))
+        _pickle_atomic(df, ofname)
+
+    return make.Rule(action, [geo_nc, agg3_fname, _downscale_objective_fname], [ofname])
