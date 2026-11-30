@@ -1,4 +1,4 @@
-import subprocess
+import subprocess,itertools
 import os,pathlib,shutil,functools,sys,glob
 import netCDF4
 import numpy as np
@@ -679,20 +679,35 @@ def _read_grids(agg3_fname, resI):
 
     print('============ Grids ', gridW.dy, gridI.dy, gridD.dy)
 
-    oroot = agg3_fname.parts[-1][:-4]
-    odir = config.HARNESS / 'outputs' / 'downscale_objective' / oroot
-    row_files = [odir / f'{oroot}_{j:02d}.pik.gz' for j in range(gridD.ny)]
+    return gridW, gridI, gridD
 
-    return gridW, gridI, gridD, row_files
+def row_files(agg3_fname, gridD):
+    return [downscale_objective_row_fname(agg3_fname, jdom) for jdom in range(gridD.ny)]
+#    oroot = agg3_fname.parts[-1][:-4]
+#    odir = config.HARNESS / 'outputs' / 'downscale_objective' / oroot
+#    return [odir / f'{oroot}_{j:02d}.pik.gz' for j in range(gridD.ny)]
 
 
-def r_downscale_objective(agg3_fname, resI=10):
+def add_downscale_objective(makefile, agg3_fname, resI=10):
+
+    gridW, gridI, gridD = _read_grids(agg3_fname, resI)
+    ofnames = row_files(agg3_fname, gridD)
+
+    for jdom,ofname in zip(range(0,gridD.ny), ofnames):
+        rule = r_downscale_objective_row(agg3_fname, jdom, ofname, resI=resI)
+        makefile.add(rule)
+
+    rule = r_consolidate_objective(agg3_fname, resI=resI)
+    makefile.add(rule)
+
+
+def r_downscale_objective_row(agg3_fname, jdom, ofname, resI=10):
     """Prepares files for a global (full WRF Domain) downscaling objective function.
     agg3_fname:  .tif
         Name of .tif file containing 3-day average snowfall in WRF grid
     """
 
-    gridW, gridI, gridD, outputs = _read_grids(agg3_fname, resI)
+    gridW, gridI, gridD = _read_grids(agg3_fname, resI)
 
     def action(tdir):
         # WRF grid (4km)
@@ -717,7 +732,8 @@ def r_downscale_objective(agg3_fname, resI=10):
 #            return shapely.LineString([xy0, xy1])
 
         # ---------- Set up subsets of gridW and gridI on a tile
-        for jdom,ofname in zip(range(0,gridD.ny), outputs):
+        if True:
+#        for jdom,ofname in zip(range(0,gridD.ny), outputs):
 #            if jdom<2:
 #                continue    # DEBUG
             rows = list()
@@ -828,17 +844,25 @@ def r_downscale_objective(agg3_fname, resI=10):
             os.rename(tfname, ofname)
 
 
-    return make.Rule(action, [agg3_fname], outputs)
+    return make.Rule(action, [agg3_fname], [ofname])
 
 
 # ---------------------------------------------------
+def downscale_objective_row_fname(agg3_fname, jdom):
+    oroot = agg3_fname.parts[-1][:-4]
+    return config.HARNESS / 'outputs' / 'lapse' / f'{oroot}_downobj' / f'{oroot}_downobj_{jdom:02d}.pik.gz'
+
 def downscale_objective_fname(agg3_fname):
     oroot = agg3_fname.parts[-1][:-4]
     return config.HARNESS / 'outputs' / 'lapse' / f'{oroot}_downobj.pik.gz'
 
-def lapse_fn_fname(agg3_fname):
+def lapse_curve_fname(agg3_fname):
     oroot = agg3_fname.parts[-1][:-4]
-    return config.HARNESS / 'outputs' / 'lapse' / f'{oroot})_lapsefn.pik.gz'
+    return config.HARNESS / 'outputs' / 'lapse' / f'{oroot}_lapsecurve.pik.gz'
+
+def mean_curve_fname(agg3_fname):
+    oroot = agg3_fname.parts[-1][:-4]
+    return config.HARNESS / 'outputs' / 'mean' / f'{oroot}_meancurve.pik.gz'
 
 # ---------------------------------------------------
 
@@ -859,7 +883,8 @@ def _pickle_atomic(df, ofname):
 
 def r_consolidate_objective(agg3_fname, resI=10):
     ofname = downscale_objective_fname(agg3_fname)
-    gridW, gridI, gridD, inputs = _read_grids(agg3_fname, resI)
+    gridW, gridI, gridD = _read_grids(agg3_fname, resI)
+    inputs = row_files(agg3_fname, gridD)
 
     def action(tdir):
         dfs = [_read(ifname) for ifname in inputs]
@@ -930,7 +955,7 @@ class Objective:
 
         self.gridW = wrfutil.wrf_info(geo_nc)
 
-        self.agg3_fname = agg3_fname
+#        self.agg3_fname = agg3_fname
         ifname = downscale_objective_fname
 #        iroot = agg3_fname.parts[-1][:-4]
 #        ifname = config.HARNESS / 'outputs' / 'downscale_objective' / f'{iroot}.pik.gz'
@@ -963,32 +988,77 @@ class Objective:
 #4301  450  174  450  175  180000  ...  69998  70002  ([-153096.97884354682, -153096.97884354682], [...  (slice(3600, 4000, None), slice(2398, 2402, No...  [[nan, nan, nan, nan], [nan, nan, nan, nan], [...
 #4302  450  175  451  175  180398  ...  70000  70400  ([-153096.97884354682, -149096.97884354682], [...  (slice(3998, 4002, None), slice(2400, 2800, No...  [[nan, nan, nan, nan, nan, nan, nan, nan, nan,...
 
+def elevation_bands():
+    elev0s = list(np.arange(0,5000,400)) + [10000]
+    elevss = list(zip(elev0s[:-1], elev0s[1:]))
+    return elevss
+
 
 def r_lapse_curve(geo_nc, agg3_fname):
     _downscale_objective_fname = downscale_objective_fname(agg3_fname)
-    ofname = lapse_fn_fname(agg3_fname)
+    ofname = lapse_curve_fname(agg3_fname)
 
     def action(tdir):
-        obj = downscale_snow.Objective(geo_nc, _downscale_objective_fname)
+        obj = Objective(geo_nc, _downscale_objective_fname)
 
-        def eval_lapse_fn(elev0, elev1):
+        def eval_lapse_curve(elev0, elev1):
             def eval_lapse(lapse_rate):
-                ds_fn = downscale_snow.LinearLapseDownscale(geo_nc, agg3_fname, elev0, elev1, lapse_rate)
+                ds_fn = LinearLapseDownscale(geo_nc, agg3_fname, elev0, elev1, lapse_rate)
                 return obj.evaluate(ds_fn)
             return eval_lapse
 
-        elev0s = list(np.arange(0,5000,400)) + [10000]
-        elevss = list(zip(elev0s[:-1], elev0s[1:]))
+#        elev0s = list(np.arange(0,5000,400)) + [10000]
+#        elevss = list(zip(elev0s[:-1], elev0s[1:]))
 
         rows = list()
-        for elev0,elev1 in elevss:
-            eval_lapse = eval_lapse_fn(elev0,elev1)
+        for elev0,elev1 in elevation_bands():
+            eval_lapse = eval_lapse_curve(elev0,elev1)
 
             res = scipy.optimize.minimize_scalar(
-                eval_lapse, bounds=(0,0.1), method='bounded', tol=.001)
-            rows.append((res.success, res.status, res.fun, res.x, res.nit, res.nfev))
+                eval_lapse, bounds=(0,0.3), method='bounded', options={'xatol': .001})#xatol=.001)
+            rows.append((elev0, elev1, res.success, res.status, res.fun, res.x, res.nit, res.nfev))
 
-        df = pd.DataFrame(rows, columns=('success', 'status', 'sumsq', 'x', 'nit', 'nfev'))
+        df = pd.DataFrame(rows, columns=('elev0', 'elev1', 'success', 'status', 'err_sumsq', 'lapse_rate', 'nit', 'nfev'))
         _pickle_atomic(df, ofname)
 
     return make.Rule(action, [geo_nc, agg3_fname, _downscale_objective_fname], [ofname])
+
+
+def r_mean_curve(geo_and_data):
+    ofname = config.HARNESS / 'outputs' / 'lapse' / f'snowmeans.pik.gz'
+    ofname_full = config.HARNESS / 'outputs' / 'lapse' / f'snowmeans0.pik.gz'
+
+    def action(tdir):
+
+        rows = list()
+        rows_full = list()
+        for geo_nc, agg3_fname in geo_and_data:
+            print('Rmean reading ', agg3_fname)
+            name = agg3_fname.parts[-1][:-4]
+
+            _gridW, wrfdemW, wrfdemW_nd = read_wrfdem(geo_nc)
+            wrfdemW[wrfdemW==wrfdemW_nd] = np.nan
+
+            gridW,snow,snow_nd = gdalutil.read_raster(agg3_fname, data=True)
+            snow[snow == snow_nd] = np.nan
+
+            for elev0,elev1 in elevation_bands():
+                snow2 = np.copy(snow)
+                snow2[wrfdemW <  elev0] = np.nan
+                snow2[wrfdemW >= elev1] = np.nan
+
+                snowmean = np.nanmean(snow2)
+                n = np.sum(np.logical_not(np.isnan(snow2)))
+                rows.append((name, elev0, elev1, n, snowmean))
+
+            snowmean_full = np.nanmean(snow)
+            rows_full.append((name, snowmean_full))
+
+        df = pd.DataFrame(rows, columns=('name', 'elev0', 'elev1', 'n', 'snowmean'))
+        _pickle_atomic(df, ofname)
+
+        df = pd.DataFrame(rows_full, columns=('name', 'snowmean'))
+        _pickle_atomic(df, ofname_full)
+
+    inputs = list(itertools.chain.from_iterable(geo_and_data))
+    return make.Rule(action, inputs, [ofname, ofname_full])

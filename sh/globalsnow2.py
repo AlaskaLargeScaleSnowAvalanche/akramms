@@ -54,7 +54,7 @@ geo_and_data = [
     (fut_geo, fut_data / 'acsnow_agg3_4km_2070_2099_300.tif'),
 ]
 
-geo_and_data = geo_and_data[:1]
+#geo_and_data = geo_and_data[:1]    # DEBUG
 
 def main():
     resI = 10
@@ -63,8 +63,11 @@ def main():
 
     for geo_nc, agg3_fname in geo_and_data:
 
-
-        rule = downscale_snow.r_downscale_objective(agg3_fname, resI=resI)
+        downscale_snow.add_downscale_objective(makefile, agg3_fname, resI=resI)
+#        gridW, gridI, gridD = downscale_snow._read_grids(agg3_fname, resI)
+#row_files(agg3_fname, gridD)
+ 
+        rule = downscale_snow.add_downscale_objective(makefile, agg3_fname, resI=resI)
         makefile.add(rule)
 
         rule = downscale_snow.r_consolidate_objective(agg3_fname, resI=resI)
@@ -75,7 +78,11 @@ def main():
 
         print(rule)
 
-    makefile.generate('globalsnow2.mk', run=True, ncpu=1)
+    rule = downscale_snow.r_mean_curve(geo_and_data)
+    makefile.add(rule)
+    print(rule)
+
+    makefile.generate('globalsnow2.mk', run=True, ncpu=16)
 
 
 
