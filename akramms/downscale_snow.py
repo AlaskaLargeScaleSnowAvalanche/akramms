@@ -10,7 +10,7 @@ from akramms import config,process_tree
 from akramms.util import paramutil,harnutil,arcgisutil
 from uafgi.util import make
 from akramms import params
-import scipy.ndimage
+import scipy.ndimage, scipy.interpolate
 import gridfill
 from akramms import d_ifsar
 import shapely
@@ -676,8 +676,7 @@ def _read_grids(agg3_fname, resI):
     gridD = gisutil.DomainGrid(
         gridW.wkt, index_region, (40000,40000), (4000,4000), round=False)
 
-
-    print('============ Grids ', gridW.dy, gridI.dy, gridD.dy)
+#    print('============ Grids ', gridW.dy, gridI.dy, gridD.dy)
 
     return gridW, gridI, gridD
 
@@ -746,10 +745,8 @@ def r_downscale_objective_row(agg3_fname, jdom, ofname, resI=10):
 
                 # Upper-left origin of tile in W indices
                 tw0i = int(round((gridTW.x0 - gridW.x0) / gridW.dx))
-                tw0j = gridW.ny - int(round((gridTW.y0 - gridW.y0) / gridW.dy))
-
-#                print('tw0j tw0i ', tw0j, tw0i)
-
+                tw0j = int(round((gridTW.y0 - gridW.y0) / gridW.dy))
+#                tw0j = gridW.ny - int(round((gridTW.y0 - gridW.y0) / gridW.dy))
 
                 ntwi = int(round((gridTW.x1 - gridTW.x0) / gridTW.dx))
                 ntwj = int(round((gridTW.y1 - gridTW.y0) / gridTW.dy))
@@ -762,8 +759,6 @@ def r_downscale_objective_row(agg3_fname, jdom, ofname, resI=10):
   #              print('ti0 ', ti0j, ti0i)
   #              return
 
-                # Extract DEM for this tile (with margin)
-                vrt_fname = d_ifsar.ifsar_vrt('DTM')
 
         #        ds = gdal.Open(vrt_fname)
         #        band = ds.GetRasterBand(1)
@@ -771,6 +766,8 @@ def r_downscale_objective_row(agg3_fname, jdom, ofname, resI=10):
         #        print(nd)
         #        return
 
+                # Extract DEM for this tile (with margin)
+                vrt_fname = d_ifsar.ifsar_vrt('DTM')
                 options = gdal.WarpOptions(
                     format="MEM",
                     xRes=resI, yRes=resI, resampleAlg=gdal.GRA_Cubic,
@@ -780,8 +777,6 @@ def r_downscale_objective_row(agg3_fname, jdom, ofname, resI=10):
                 dem = dem_ds.ReadAsArray()
                 dem[dem == dem_nd] = np.nan
                 dem[dem == 0] = np.nan
-#                print('sssssssssssssss ', dem.shape[0]*dem.shape[1] - np.sum(np.isnan(dem)))
-
 
                 #  Create a master data structure
                 # Gridcells overlapping between (jW0,iW0) and (jW1,jW1) gridcells:
@@ -860,9 +855,18 @@ def lapse_curve_fname(agg3_fname):
     oroot = agg3_fname.parts[-1][:-4]
     return config.HARNESS / 'outputs' / 'lapse' / f'{oroot}_lapsecurve.pik.gz'
 
+def downerr_fnames(agg3_fname):
+    oroot = agg3_fname.parts[-1][:-4]
+    dir = config.HARNESS / 'outputs' / 'lapse' / 'plot'
+    return (dir / f'{oroot}_downerr.pdf', dir / f'{oroot}_downerr_cmap.pdf')
+
 def mean_curve_fname(agg3_fname):
     oroot = agg3_fname.parts[-1][:-4]
     return config.HARNESS / 'outputs' / 'mean' / f'{oroot}_meancurve.pik.gz'
+
+def eval_plot_fname(agg3_fname):
+    oroot = agg3_fname.parts[-1][:-4]
+    return config.HARNESS / 'outputs' / 'lapse' / f'{oroot}_eval.pdf'
 
 # ---------------------------------------------------
 
@@ -885,6 +889,8 @@ def r_consolidate_objective(agg3_fname, resI=10):
     ofname = downscale_objective_fname(agg3_fname)
     gridW, gridI, gridD = _read_grids(agg3_fname, resI)
     inputs = row_files(agg3_fname, gridD)
+
+#    inputs = inputs[:4]    # DEBUG
 
     def action(tdir):
         dfs = [_read(ifname) for ifname in inputs]
@@ -915,6 +921,109 @@ def _read(ifname):
     print(f'Reading {ifname}')
     return pd.read_pickle(ifname)
 
+class _Downscale:
+    def __init__(self, geo_nc, agg3_fname):
+        self.gridW,self.snow,snow_nd = gdalutil.read_raster(agg3_fname, data=True)
+        self.snow[self.snow == snow_nd] = np.nan
+
+        _gridW, wrfdemW, wrfdemW_nd = read_wrfdem(geo_nc)
+        wrfdemW[wrfdemW==wrfdemW_nd] = np.nan
+        self.wrfdemW = wrfdemW
+
+class LinearLapseDownscale(_Downscale):
+    def __init__(self, geo_nc, agg3_fname, elev0, elev1, lapse_rate=0):
+        super().__init__(self, geo_nc, agg3_fname)
+        self.elev0 = elev0
+        self.elev1 = elev1
+        self.lapse_rate = lapse_rate
+
+
+    def __call__(self, jW, iW, dem):
+        """dem:
+            Hi-res DEM of gridcells that overlap
+        """
+        osnow = np.copy(dem)
+
+        elev0 = self.wrfdemW[jW,iW]
+        snow0 = self.snow[jW,iW]
+
+        # Only count on high elevations
+        dem2 = np.copy(dem)
+        dem2[dem2 < self.elev0] = np.nan
+        dem2[dem2 >= self.elev1] = np.nan
+
+        osnow = snow0 + (dem2 - elev0) * self.lapse_rate    # np.array
+
+#        osnow = np.full(dem.shape, np.nan)
+#        sel = np.logical_not(np.isnan(dem))
+#        osnow[sel] = snow0 - 
+        return osnow
+
+
+
+# -----------------------------------------------------------------
+def _add_boundary_knots(spline):
+    """
+    Add knots infinitesimally to the left and right.
+
+    Additional intervals are added to have zero 2nd and 3rd derivatives,
+    and to maintain the first derivative from whatever boundary condition
+    was selected. The spline is modified in place.
+    """
+    # determine the slope at the left edge
+    leftx = spline.x[0]
+    lefty = spline(leftx)
+    leftslope = spline(leftx, nu=1)
+
+    # add a new breakpoint just to the left and use the
+    # known slope to construct the PPoly coefficients.
+    leftxnext = np.nextafter(leftx, leftx - 1)
+    leftynext = lefty + leftslope*(leftxnext - leftx)
+    leftcoeffs = np.array([0, 0, leftslope, leftynext])
+    spline.extend(leftcoeffs[..., None], np.r_[leftxnext])
+
+    # repeat with additional knots to the right
+    rightx = spline.x[-1]
+    righty = spline(rightx)
+    rightslope = spline(rightx,nu=1)
+    rightxnext = np.nextafter(rightx, rightx + 1)
+    rightynext = righty + rightslope * (rightxnext - rightx)
+    rightcoeffs = np.array([0, 0, rightslope, rightynext])
+    spline.extend(rightcoeffs[..., None], np.r_[rightxnext])
+
+
+def lapse_curve_fn(df):
+    """Creates a callable interpolated lapse curve function, from the dataframe"""
+    knots = 0.5 * (df.elev0 + df.elev1).to_numpy()
+    lapses = df.lapse_rate.to_numpy()
+    spline = scipy.interpolate.CubicSpline(knots, lapses, bc_type='clamped')
+    _add_boundary_knots(spline)
+    return spline
+
+# -----------------------------------------------------------------
+
+
+class CurveDownscale(_Downscale):
+    """Applies a lapse curve to downscaling"""
+    def __init__(self, geo_nc, agg3_fname, lapse_curve_df):
+        super().__init__(geo_nc, agg3_fname)
+        self.lapse_curve_fn = lapse_curve_fn(lapse_curve_df)    # Vectorized
+
+    def __call__(self, jW, iW, dem):
+        """dem:
+            Hi-res DEM of gridcells that overlap
+        """
+
+        elev0 = self.wrfdemW[jW,iW]
+        snow0 = self.snow[jW,iW]
+        lapse = self.lapse_curve_fn(elev0)
+        osnow = snow0 + (dem - elev0) * lapse
+
+        return osnow
+        
+    
+# -----------------------------------------------------------------
+
 class LinearLapseDownscale:
     def __init__(self, geo_nc, agg3_fname, elev0, elev1, lapse_rate=0):
         self.gridW,self.snow,snow_nd = gdalutil.read_raster(agg3_fname, data=True)
@@ -931,8 +1040,6 @@ class LinearLapseDownscale:
         """dem:
             Hi-res DEM of gridcells that overlap
         """
-        osnow = np.copy(dem)
-
         elev0 = self.wrfdemW[jW,iW]
         snow0 = self.snow[jW,iW]
 
@@ -948,6 +1055,8 @@ class LinearLapseDownscale:
 #        sel = np.logical_not(np.isnan(dem))
 #        osnow[sel] = snow0 - 
         return osnow
+
+
 
 class Objective:
     """Downscaling Objective Function"""
@@ -966,7 +1075,13 @@ class Objective:
         self.df = df
 
     def evaluate(self, ds_fn):
+        """Returns: Series (column)
+            Mean Squared Error (MSE) of each border
+        """
         ss = 0    # Sum of square error
+
+        weights = np.full(len(self.df), np.nan)    # Mean squared residual for each edge computed
+        mses = np.full(len(self.df), np.nan)    # Mean squared residual for each edge computed
         for ix,tup in enumerate(self.df.itertuples(index=False)):
 #            if ix%1000 == 0:
 #                print(f'Evaluating Row {ix} of {len(self.df)}')
@@ -979,8 +1094,17 @@ class Objective:
             snowA = ds_fn(tup.jWA, tup.iWA, tup.dem)
             snowB = ds_fn(tup.jWB, tup.iWB, tup.dem)
             diff = snowB - snowA
-            ss += np.nansum(diff * diff)
-        return ss
+            sum2diff = np.nansum(diff * diff)
+
+            # Total elements minus the number of NaNs
+#            print(sum2diff)
+            weight = diff.size - np.count_nonzero(np.isnan(diff))
+            weights[ix] = weight
+            mses[ix] = sum2diff / weight
+#            print(f'mses[{ix}] = {sum2diff} / {weight} = {mses[ix]}')
+
+
+        return pd.Series(weights, index=self.df.index), pd.Series(mses, index=self.df.index)
 
 #      jWA  iWA  jWB  iWB      j0  ...     i0     i1                                            segment                                                dix                                                dem
 #4298  450  173  451  173  180398  ...  69200  69600  ([-161096.97884354682, -157096.97884354682], [...  (slice(3998, 4002, None), slice(1600, 2000, No...  [[nan, nan, nan, nan, nan, nan, nan, nan, nan,...
@@ -1004,7 +1128,9 @@ def r_lapse_curve(geo_nc, agg3_fname):
         def eval_lapse_curve(elev0, elev1):
             def eval_lapse(lapse_rate):
                 ds_fn = LinearLapseDownscale(geo_nc, agg3_fname, elev0, elev1, lapse_rate)
-                return obj.evaluate(ds_fn)
+                weights, mses = obj.evaluate(ds_fn)
+                mse = np.nansum(mses) / np.nansum(weights)
+                return mse
             return eval_lapse
 
 #        elev0s = list(np.arange(0,5000,400)) + [10000]
@@ -1025,8 +1151,8 @@ def r_lapse_curve(geo_nc, agg3_fname):
 
 
 def r_mean_curve(geo_and_data):
-    ofname = config.HARNESS / 'outputs' / 'lapse' / f'snowmeans.pik.gz'
-    ofname_full = config.HARNESS / 'outputs' / 'lapse' / f'snowmeans0.pik.gz'
+    ofname = config.HARNESS / 'outputs' / 'lapse' / f'snowmeans_ec.pik.gz'    # One file for all
+    ofname_full = config.HARNESS / 'outputs' / 'lapse' / f'snowmeans_full.pik.gz'
 
     def action(tdir):
 
@@ -1062,3 +1188,6 @@ def r_mean_curve(geo_and_data):
 
     inputs = list(itertools.chain.from_iterable(geo_and_data))
     return make.Rule(action, inputs, [ofname, ofname_full])
+
+# ------------------------------------------------------------------------
+

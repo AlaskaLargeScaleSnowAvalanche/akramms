@@ -3,7 +3,7 @@ import numpy as np
 import pyproj
 import pandas as pd
 import geopandas
-from akramms import config,downscale_snow
+from akramms import config, downscale_snow, plot_downscale
 import akramms.experiment.aksc5c as expmod
 from uafgi.util import wrfutil,gisutil,gdalutil,gisutil
 import flopy.discretization.structuredgrid
@@ -63,12 +63,11 @@ def main():
 
     for geo_nc, agg3_fname in geo_and_data:
 
-        downscale_snow.add_downscale_objective(makefile, agg3_fname, resI=resI)
+#        downscale_snow.add_downscale_objective(makefile, agg3_fname, resI=resI)
 #        gridW, gridI, gridD = downscale_snow._read_grids(agg3_fname, resI)
 #row_files(agg3_fname, gridD)
  
-        rule = downscale_snow.add_downscale_objective(makefile, agg3_fname, resI=resI)
-        makefile.add(rule)
+        downscale_snow.add_downscale_objective(makefile, agg3_fname, resI=resI)
 
         rule = downscale_snow.r_consolidate_objective(agg3_fname, resI=resI)
         makefile.add(rule)
@@ -76,13 +75,16 @@ def main():
         rule = downscale_snow.r_lapse_curve(geo_nc, agg3_fname)
         makefile.add(rule)
 
+        rule = plot_downscale.r_plot_downerr(geo_nc, agg3_fname)
+        makefile.add(rule)
         print(rule)
+
 
     rule = downscale_snow.r_mean_curve(geo_and_data)
     makefile.add(rule)
     print(rule)
 
-    makefile.generate('globalsnow2.mk', run=True, ncpu=16)
+    makefile.generate('globalsnow2.mk', run=True, ncpu=10)
 
 
 
