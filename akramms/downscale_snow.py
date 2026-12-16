@@ -13,7 +13,7 @@ from akramms import params
 import scipy.ndimage, scipy.interpolate
 import gridfill
 from akramms import d_ifsar
-import shapely
+import shapely,pyproj
 
 """Rules to prepare the snow field for direct use in determining snow depth for PRAs."""
 
@@ -1010,7 +1010,13 @@ class CurveDownscale(_Downscale):
         self.lapse_curve_fn = lapse_curve_fn(lapse_curve_df)    # Vectorized
 
     def __call__(self, jW, iW, dem):
-        """dem:
+        """
+        jW, iW: np.array or scalar float
+            If np.array:
+                Same shape as dem, the (i,j) index of each hi-res gridcell in dem
+            if scalar float:
+                Index of all the hi-res girdcells in dem
+        dem:
             Hi-res DEM of gridcells that overlap
         """
 
@@ -1191,3 +1197,117 @@ def r_mean_curve(geo_and_data):
 
 # ------------------------------------------------------------------------
 
+def ij_centers(xx, yy, gridW):
+    """Finds the four nearest (j,i) cell centers to points (yy,xx) that lie within the grid
+    """
+
+    ir, jr = gridW.xy_to_ijr(xx, yy)    # (i,j) in real coordinates, not rounded
+
+    ir -= 0.5
+    jr -= 0.5
+    
+    ii0 = np.floor(ir)    # Rounds down, toward negative infinity
+    ii1 = np.ceil(ir)
+    jj0 = np.floor(jr)
+    jj1 = np.ceil(jr)
+
+    oshape = np.shape(xx) + (4,)
+    oii = np.zeros(oshape, dtype='i')
+    ojj = np.zeros(oshape, dtype='i')
+
+    # (i,j) of four nearest cell centers
+    oii[:,0] = ii0
+    oii[:,1] = ii1
+    oii[:,2] = ii0
+    oii[:,3] = ii1
+
+    ojj[:,0] = jj0
+    ojj[:,1] = jj0
+    ojj[:,2] = jj1
+    ojj[:,3] = jj1
+
+    # Convert cell centers to (x,y)
+    oxx, oyy = gridW.to_xy(oii, ojj, center=True)
+    delta_x = oxx - np.repeat(xx[:, np.newaxis], 4, axis=len(oshape)-1)
+    delta_y = oyy - np.repeat(yy[:, np.newaxis], 4, axis=len(oshape)-1)
+    diff = delta_x - delta_y
+    distance = np.sqrt(diff*diff)    # Distance from each cell center
+    print('------ distance')
+    print(distance)
+#    print(np.sum(distance, axis=1, keepdims=True) )
+    weights = distance / np.sum(distance, axis=1, keepdims=True)    # Normalize four cell center weights to 1
+    print('------ weights')
+    print(weights)
+
+    return oii, ojj, weights
+
+
+def _inbounds(iis, ni):
+    return all((ii >= 0 and ii < ni) for ii in iis)
+
+def downscale_stations(geo_nc, agg3_fnames):
+
+    _lapse_curve_ifnames = [lapse_curve_fname(agg3_fname) for agg3_fname in agg3_fnames]
+    gridW = wrfutil.wrf_info(geo_nc)
+
+
+#    _downscale_objective_fname = downscale_objective_fname(agg3_fname)
+#    obj = Objective(geo_nc, _downscale_objective_fname)
+    lapse_curve_df = pd.read_pickle(_lapse_curve_ifname)
+    ds_fn = CurveDownscale(geo_nc, agg3_fname, lapse_curve_df)
+
+    df = pd.read_csv(config.HARNESS / 'data/fischer/AKCLIMATE/AKCLIMATE_stations_with_IFSAR_elev_m.csv')
+    print(df)
+    print(df.columns)
+
+
+
+
+
+
+
+    icrs = pyproj.CRS(4326)    # WGS84
+    ocrs = pyproj.CRS(gridW.wkt)
+    transformer = pyproj.Transformer.from_crs(icrs, ocrs, always_xy=True)
+    xx,yy = transformer.transform(df.lon, df.lat)
+
+    ii, jj = gridW.to_ij(xx, yy)
+    df['ji'] = [(j, i) for j,i in zip(jj,ii)]
+
+    icenters, jcenters, weights = ij_centers(xx, yy, gridW)    # Has an added dimension of (4,) on the front  (TODO: It should be on the small end)
+
+    df['icenters'] = list(icenters)    # Turns the last dimension of 4 into an array within each Pandas cell
+    df['jcenters'] = list(jcenters)
+    df['weights'] = list(weights)
+
+    print(df)
+    print(snowW.shape)
+
+    # Get rid of stations that are out of bounds of our WRF run
+    df = df[
+        df.jcenters.map(lambda jjs: _inbounds(jjs, snowW.shape[0])) & \
+        df.icenters.map(lambda iis: _inbounds(iis, snowW.shape[1]))]
+
+    # Downscale the snow fields
+    for agg3_fname in agg3_fnames:
+        gridW, snowW, snowW_nc = gdalutil.read_raster(agg3_fname, data=True)
+
+
+
+
+
+
+#    df = df[
+#        df.icenters.map(lambda iis: all(ii >= 0) for ii in iis)) &
+#        df.icenters.map(lambda iis: all(ii < snowW.shape[1]) for ii in iis)) &
+#        df.jcenters.map(lambda jjs: all(jj >= 0) for jj in jjs)) &
+#        df.jcenters.map(lambda jjs: all(jj < snowW.shape[0]) for jj in jjs))]
+
+    df['snowW'] = df.ji.map(lambda ji: snowW[ji])
+
+    df['downscaled_snow'] = df.apply(
+        lambda row: np.sum(snowW[row.jcenters, row.icenters] * row.weights),
+        axis=1)
+
+    print(df)
+    print(df.weights)

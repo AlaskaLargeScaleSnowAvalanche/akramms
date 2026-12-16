@@ -56,7 +56,13 @@ geo_and_data = [
 
 #geo_and_data = geo_and_data[:1]    # DEBUG
 
+
 def main():
+    geo_nc, agg3_fname = geo_and_data[0]
+    downscale_snow.downscale_stations(geo_nc, agg3_fname)
+
+
+def main0():
     resI = 10
 
     makefile = make.Makefile()
