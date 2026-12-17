@@ -1025,6 +1025,8 @@ class CurveDownscale(_Downscale):
         lapse = self.lapse_curve_fn(elev0)
         osnow = snow0 + (dem - elev0) * lapse
 
+
+        print(f'CurveDownscale: elev0={elev0}, snow0={snow0}, lapse={lapse}, osnow={osnow}')
         return osnow
         
     
@@ -1245,10 +1247,14 @@ def ij_centers(xx, yy, gridW):
 def _inbounds(iis, ni):
     return all((ii >= 0 and ii < ni) for ii in iis)
 
-def downscale_stations(geo_nc, agg3_fnames):
 
-    _lapse_curve_ifnames = [lapse_curve_fname(agg3_fname) for agg3_fname in agg3_fnames]
-    gridW = wrfutil.wrf_info(geo_nc)
+
+def downscale_stations(geo_nc, agg3_fname):
+
+#    _lapse_curve_ifnames = [lapse_curve_fname(agg3_fname) for agg3_fname in agg3_fnames]
+    _lapse_curve_ifname = lapse_curve_fname(agg3_fname)
+#    gridW = wrfutil.wrf_info(geo_nc)
+    gridW, elevW, elevW_nd = read_wrfdem(geo_nc)
 
 
 #    _downscale_objective_fname = downscale_objective_fname(agg3_fname)
@@ -1257,14 +1263,9 @@ def downscale_stations(geo_nc, agg3_fnames):
     ds_fn = CurveDownscale(geo_nc, agg3_fname, lapse_curve_df)
 
     df = pd.read_csv(config.HARNESS / 'data/fischer/AKCLIMATE/AKCLIMATE_stations_with_IFSAR_elev_m.csv')
+    df = df[df.station == 'AK9146']    # DEBUG
     print(df)
     print(df.columns)
-
-
-
-
-
-
 
     icrs = pyproj.CRS(4326)    # WGS84
     ocrs = pyproj.CRS(gridW.wkt)
@@ -1272,30 +1273,28 @@ def downscale_stations(geo_nc, agg3_fnames):
     xx,yy = transformer.transform(df.lon, df.lat)
 
     ii, jj = gridW.to_ij(xx, yy)
+#    jj = gridW.ny - 1 - jj
     df['ji'] = [(j, i) for j,i in zip(jj,ii)]
 
     icenters, jcenters, weights = ij_centers(xx, yy, gridW)    # Has an added dimension of (4,) on the front  (TODO: It should be on the small end)
+    jcenters = gridW.ny - 1 - jcenters
 
     df['icenters'] = list(icenters)    # Turns the last dimension of 4 into an array within each Pandas cell
     df['jcenters'] = list(jcenters)
     df['weights'] = list(weights)
 
-    print(df)
-    print(snowW.shape)
+#    print(df)
+#    print(snowW.shape)
+
+    # Downscale the snow fields
+    print('agg3_fname ', agg3_fname)
+    gridW, snowW, snowW_nc = gdalutil.read_raster(agg3_fname, data=True)
+
 
     # Get rid of stations that are out of bounds of our WRF run
     df = df[
         df.jcenters.map(lambda jjs: _inbounds(jjs, snowW.shape[0])) & \
         df.icenters.map(lambda iis: _inbounds(iis, snowW.shape[1]))]
-
-    # Downscale the snow fields
-    for agg3_fname in agg3_fnames:
-        gridW, snowW, snowW_nc = gdalutil.read_raster(agg3_fname, data=True)
-
-
-
-
-
 
 #    df = df[
 #        df.icenters.map(lambda iis: all(ii >= 0) for ii in iis)) &
@@ -1304,10 +1303,34 @@ def downscale_stations(geo_nc, agg3_fnames):
 #        df.jcenters.map(lambda jjs: all(jj < snowW.shape[0]) for jj in jjs))]
 
     df['snowW'] = df.ji.map(lambda ji: snowW[ji])
+    df['elevW'] = df.ji.map(lambda ji: elevW[ji])
+#    df['snowI'] = df.ji.map(lambda ji: ds_fn(ji[0], ji[1], elevW[ji]))
+    print(df.columns)
+
+    def _xfn(row):
+#        print('rrrrrrrrrrrrrr')
+#        print(row)
+#        print(type(row))
+        return ds_fn(row.ji[0], row.ji[1], row.elev_m)
+
+
+    df['snowI'] = df.apply(_xfn, axis=1)
+
+#        lambda row: ds_fn(row.ji[0], row.ji[1], row.elev_m))
+#lambda ji: ds_fn(ji[0], ji[1], elevW[ji]))
 
     df['downscaled_snow'] = df.apply(
         lambda row: np.sum(snowW[row.jcenters, row.icenters] * row.weights),
         axis=1)
 
+
+
+    df['snowW'] = df.ji.map(lambda ji: snowW[-ji[0]-1, ji[1]])
+    df['downscaled_snow'] = df.apply(
+        lambda row: np.sum(snowW[-row.jcenters-1, row.icenters] * row.weights),
+        axis=1)
+
     print(df)
     print(df.weights)
+
+    return df

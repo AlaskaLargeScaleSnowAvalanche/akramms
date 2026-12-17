@@ -16,6 +16,9 @@ import scipy.optimize
 
 from akramms import parse
 
+akclimate_ifname = config.HARNESS / 'data/fischer/AKCLIMATE/AKCLIMATE_1940_2023_max3.pik.gz'
+
+
 past_geo = config.HARNESS / 'data/waigl/wrf_era5/04km/invar/geo_em.d02.nc'
 past_data = config.HARNESS / 'outputs/wrf_era5_agg3'
 
@@ -58,9 +61,31 @@ geo_and_data = [
 
 
 def main():
-    geo_nc, agg3_fname = geo_and_data[0]
-    downscale_snow.downscale_stations(geo_nc, agg3_fname)
+    data_df = pd.read_pickle(akclimate_ifname).sort_values('snow_amount_kgm2')
+    geo_nc, agg3_fname = geo_and_data[1]
+    ds_df = downscale_snow.downscale_stations(geo_nc, agg3_fname).sort_values('downscaled_snow')
+    ds_df = ds_df[ds_df.station == 'AK9146']
+    print(ds_df.iloc[0])    # DEBUG
+    return
 
+    ds_df = ds_df[ds_df.snowW.notna()]
+    ds_df = ds_df[ds_df.downscaled_snow.notna()]
+
+
+    print('=====================================')
+#    print(ds_df.columns)
+#    print(data_df.columns)
+
+    print(ds_df[ds_df.station=='AK9146'])
+#    print(ds_df.sort_values('downscaled_snow'))
+#    print(data_df.sort_values('snow_amount_kgm2'))
+
+    ddf = data_df[['station', 'snow_amount_kgm2', 'snow_depth_m']]
+    df = ds_df.merge(ddf, on='station')
+    df = df[['station', 'station_name', 'lat', 'lon', 'elev_m', 'snowW', 'downscaled_snow', 'snow_amount_kgm2', 'snow_depth_m']]
+    df.to_pickle(config.HARNESS / 'outputs/x.pik.gz')
+    print(df)
+    print(df.columns)
 
 def main0():
     resI = 10
