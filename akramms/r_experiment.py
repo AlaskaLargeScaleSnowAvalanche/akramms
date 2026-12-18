@@ -1,6 +1,6 @@
 # Fundamental stuff needed to run an experiment.
 
-import functools
+import functools,pathlib
 import math,os,subprocess
 import numpy as np
 from osgeo import ogr,gdal
@@ -298,4 +298,39 @@ def r_scsnow(exp_mod, snow_fname, idom, jdom, return_period):
 
     return make.Rule(action, inputs, [ofname])
 
+# -----------------------------------------------------------------------
+@functools.lru_cache()
+def r_curvesnow(exp_mod, snow_fname, idom, jdom, return_period):
+    """Downscales snow from WRF.
+    rules: {Rule, ...}
+        Add sub-rules here!
+    snow_dataset:
+        Which kind of model / reanlysis run to use.
+        Eg: 'cfsr'
+    downscale_algo: {select, lapse}
+        Algorithm to use in downscaling WRF snow.
+    exp_mod:
+        Python module defining the experiment (eg: akramms.e_alaska)
+    Output: {exp_mod.name}_{snow_dataset}_{idom}_{jdom}
+        Snow downscaled and selected for a given region (with margins)
+    """
+
+    snow_fname = pathlib.Path(snow_fname)
+
+    # Determine input filenames
+#    geo_nc = config.roots.join('DATA', 'lader', 'sx3', 'geo_southeast.nc')
+
+#    domains_margin_shp = os.path.join(exp_mod.dir, f'{exp_mod.name}_domains_margin.shp')
+    lapse_curve_ifname = downscale_snow.lapse_curve_fname(snow_fname)
+    dem_tif = r_ifsar(exp_mod, idom, jdom).outputs[0]
+    inputs = [dem_tif, snow_fname, lapse_curve_ifname]
+
+    # Determine output filename
+    ofname = exp_mod.snowfile(return_period, idom, jdom)
+
+    def action(tdir):
+        downscale_snow.downscale_acsnow_lapsecurve(
+            snow_fname, exp_mod.wrf_geo_nc, dem_tif, ofname)
+
+    return make.Rule(action, inputs, [ofname])
 # -----------------------------------------------------------------------

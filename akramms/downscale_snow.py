@@ -740,8 +740,8 @@ def r_downscale_objective_row(agg3_fname, jdom, ofname, resI=10):
             for idom in range(0,gridD.nx):
 #                print(f'Tile: {idom},{jdom}')
 
-                gridTW = gridD.sub(idom, jdom, gridW.dx, gridW.dy, margin=True)
-                gridTI = gridD.sub(idom, jdom, gridI.dx, gridI.dy, margin=True)
+                gridTW = gridD.sub(idom, jdom, gridW.dx, gridW.dy, margin=True)    # TW = Tile in WRF coordinates
+                gridTI = gridD.sub(idom, jdom, gridI.dx, gridI.dy, margin=True)    # TI = Tile in hi-res coordinates
 
                 # Upper-left origin of tile in W indices
                 tw0i = int(round((gridTW.x0 - gridW.x0) / gridW.dx))
@@ -924,6 +924,7 @@ def _read(ifname):
 class _Downscale:
     def __init__(self, geo_nc, agg3_fname):
         self.gridW,self.snow,snow_nd = gdalutil.read_raster(agg3_fname, data=True)
+        self.snow_nd = snow_nd
         self.snow[self.snow == snow_nd] = np.nan
 
         _gridW, wrfdemW, wrfdemW_nd = read_wrfdem(geo_nc)
@@ -1022,11 +1023,11 @@ class CurveDownscale(_Downscale):
 
         elev0 = self.wrfdemW[jW,iW]
         snow0 = self.snow[jW,iW]
-        lapse = self.lapse_curve_fn(elev0)
+        lapse = self.lapse_curve_fn(dem)
         osnow = snow0 + (dem - elev0) * lapse
 
 
-        print(f'CurveDownscale: elev0={elev0}, snow0={snow0}, lapse={lapse}, osnow={osnow}')
+#        print(f'CurveDownscale: elev0={elev0}, snow0={snow0}, lapse={lapse}, osnow={osnow}')
         return osnow
         
     
@@ -1263,9 +1264,9 @@ def downscale_stations(geo_nc, agg3_fname):
     ds_fn = CurveDownscale(geo_nc, agg3_fname, lapse_curve_df)
 
     df = pd.read_csv(config.HARNESS / 'data/fischer/AKCLIMATE/AKCLIMATE_stations_with_IFSAR_elev_m.csv')
-    df = df[df.station == 'AK9146']    # DEBUG
-    print(df)
-    print(df.columns)
+#    df = df[df.station == 'AK9146']    # DEBUG
+#    print(df)
+#    print(df.columns)
 
     icrs = pyproj.CRS(4326)    # WGS84
     ocrs = pyproj.CRS(gridW.wkt)
@@ -1277,18 +1278,17 @@ def downscale_stations(geo_nc, agg3_fname):
     df['ji'] = [(j, i) for j,i in zip(jj,ii)]
 
     icenters, jcenters, weights = ij_centers(xx, yy, gridW)    # Has an added dimension of (4,) on the front  (TODO: It should be on the small end)
-    jcenters = gridW.ny - 1 - jcenters
+#    jcenters = gridW.ny - 1 - jcenters
 
     df['icenters'] = list(icenters)    # Turns the last dimension of 4 into an array within each Pandas cell
     df['jcenters'] = list(jcenters)
     df['weights'] = list(weights)
 
-#    print(df)
-#    print(snowW.shape)
 
     # Downscale the snow fields
     print('agg3_fname ', agg3_fname)
-    gridW, snowW, snowW_nc = gdalutil.read_raster(agg3_fname, data=True)
+#    gridW, snowW, snowW_nc = gdalutil.read_raster(agg3_fname, data=True)
+    snowW = ds_fn.snow
 
 
     # Get rid of stations that are out of bounds of our WRF run
@@ -1302,35 +1302,124 @@ def downscale_stations(geo_nc, agg3_fname):
 #        df.jcenters.map(lambda jjs: all(jj >= 0) for jj in jjs)) &
 #        df.jcenters.map(lambda jjs: all(jj < snowW.shape[0]) for jj in jjs))]
 
-    df['snowW'] = df.ji.map(lambda ji: snowW[ji])
-    df['elevW'] = df.ji.map(lambda ji: elevW[ji])
-#    df['snowI'] = df.ji.map(lambda ji: ds_fn(ji[0], ji[1], elevW[ji]))
-    print(df.columns)
+    df['snowW'] = df.ji.map(lambda ji: snowW[ji[0], ji[1]])
+    df['elevW'] = df.ji.map(lambda ji: elevW[ji[0], ji[1]])
 
     def _xfn(row):
-#        print('rrrrrrrrrrrrrr')
-#        print(row)
-#        print(type(row))
         return ds_fn(row.ji[0], row.ji[1], row.elev_m)
-
-
     df['snowI'] = df.apply(_xfn, axis=1)
+
+    def _dsfn(row):
+        snows = [ds_fn(jj,ii, row.elev_m) for jj,ii in zip(row.jcenters, row.icenters)]
+        weights = row.weights
+#        print('snows ', snows)
+#        print('weights ', weights)
+        xsum = sum([snow * weight for snow,weight in zip(snows,weights)])
+#        print('xsum ', xsum)
+        return xsum
+
+    df['snowI4'] = df.apply(_dsfn, axis=1)
 
 #        lambda row: ds_fn(row.ji[0], row.ji[1], row.elev_m))
 #lambda ji: ds_fn(ji[0], ji[1], elevW[ji]))
 
-    df['downscaled_snow'] = df.apply(
-        lambda row: np.sum(snowW[row.jcenters, row.icenters] * row.weights),
-        axis=1)
+#    df['downscaled_snow'] = df.apply(
+#        lambda row: np.sum(snowW[row.jcenters, row.icenters] * row.weights),
+#        axis=1)
 
 
 
-    df['snowW'] = df.ji.map(lambda ji: snowW[-ji[0]-1, ji[1]])
-    df['downscaled_snow'] = df.apply(
-        lambda row: np.sum(snowW[-row.jcenters-1, row.icenters] * row.weights),
-        axis=1)
-
-    print(df)
-    print(df.weights)
+#    df['snowW'] = df.ji.map(lambda ji: snowW[-ji[0]-1, ji[1]])
+#    df['downscaled_snow'] = df.apply(
+#        lambda row: np.sum(snowW[-row.jcenters-1, row.icenters] * row.weights),
+#        axis=1)
+#
+#    print(df)
+#    print(df.weights)
 
     return df
+
+# -----------------------------------------------------------------------------
+def downscale_acsnow_lapsecurve(snow_tif, lapse_curve_fname, geo_nc, dem_tif, ofname, debug=True, debug_dir=config.HARNESS / 'debug'):
+    """Downscale snow using a computed lapse curve.
+
+    snow_tif: Snow for one return period
+        Eg: acsnow_agg3_4km_1940_2023_300.tif
+    dem_tif: (gridI)
+        The hi-res DEM for a particular RAMMS scene
+    ofname:
+        Name of the output file
+    """
+
+    agg3_fname = snow_tif    # Synonym
+    gridW, elevW, elevW_nd = read_wrfdem(geo_nc)
+
+    lapse_curve_df = pd.read_pickle(lapse_curve_fname)
+    ds_fn = CurveDownscale(geo_nc, agg3_fname, lapse_curve_df)
+
+    gridI, elevI, elevI_nd = gdalutil.read_raster(dem_tif)
+    elevI[elevI == elevI_nd] = np.nan
+    elevI[elevI == 0] = np.nan
+    dem = elevI    # Synonym
+
+    # We need two integer rasters (same shape as elevI)
+    # giving the j,i coordinate of each I gridcell
+    # (Actually we need the four nearest W gridcells...)
+
+
+    # j and i index of every 10m gridcell
+    jjI,iiI = np.indices(elevI.shape, dtype=np.int32)
+
+    # Convert to x and y in gridI
+    xxI,yyI = gridI.to_xy(iiI, jjI, center=True)
+
+    # Re-project to gridW's projection
+    # NOTE: Variables ending in W are still shaped on the I grid;
+    #       but they are referencing info about the W grid.
+    icrs = pyproj.CRS(gridI.wkt)
+    ocrs = pyproj.CRS(gridW.wkt)
+    transformer = pyproj.Transformer.from_crs(icrs, ocrs, always_xy=True)
+    xxW, yyW = transformer.transform(xxI, yyI)
+
+    # Convert (x,y) in gridW's CRS back to real-number (i,j) for gridW
+    iiWr,jjWr = gridW.xy_to_ijr(xxW, yyW)
+
+    # Get basic W gridcell for each I gridcell
+    iiW = ii0W = np.floor(iiWr).astype('i')
+    jjW = jj0W = np.floor(jjWr).astype('i')
+
+    # Get weights for bilinear interpolation
+    ii1 = np.ceil(iiWr).astype('i')
+    jj1 = np.ceil(jjWr).astype('i')
+    oshape = elevI.shape + (4,)
+
+    # (i,j) of nearest cell centers
+    oiiW4 = nearest_iiW4 = np.zeros(oshape, dtype='i')
+    ojjW4 = nearest_jjW4 = np.zeros(oshape, dtype='i')
+
+    oiiW4[:,0] = ii0
+    oiiW4[:,1] = ii1
+    oiiW4[:,2] = ii0
+    oiiW4[:,3] = ii1
+
+    ojjW4[:,0] = jj0
+    ojjW4[:,1] = jj0
+    ojjW4[:,2] = jj1
+    ojjW4[:,3] = jj1
+
+    # Convert cell centers to (x,y)
+    oxxW4, oyyW4 = gridW.to_xy(oiiW4, ojjW4, center=True)
+    delta_xW4 = oxxW - np.repeat(xxW[:, np.newaxis], 4, axis=len(oshape)-1)
+    delta_yW4 = oyyW - np.repeat(yyW[:, np.newaxis], 4, axis=len(oshape)-1)
+    diffW4 = delta_xW4 - delta_yW4
+    distanceW4 = np.sqrt(diffW4 * diffW4)    # Distance from each cell center
+    weightsW4 = distanceW4 / np.sum(distanceW4, axis=len(oshape)-1, keepdims=True)    # Normalize four cell center weights to 1
+
+    # Repeat elev for use in downscaling and weights
+    elevW4 = np.repeat(elevI, 4, axis=len(oshape)-1)
+    snowW4 = ds_fn(ojjW4, oiiW4, elevW4)
+
+    # Sum snow * weights for final downscaled value.
+    snowI = np.sum(snowW4 * weightsW4, axis=len(oshape)-1)
+
+    gdalutil.write_raster(ofname, gridI, snowI, ds_fn.snow_nd, type=gdal.GDT_Float32)

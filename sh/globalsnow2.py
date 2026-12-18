@@ -63,13 +63,13 @@ geo_and_data = [
 def main():
     data_df = pd.read_pickle(akclimate_ifname).sort_values('snow_amount_kgm2')
     geo_nc, agg3_fname = geo_and_data[1]
-    ds_df = downscale_snow.downscale_stations(geo_nc, agg3_fname).sort_values('downscaled_snow')
-    ds_df = ds_df[ds_df.station == 'AK9146']
-    print(ds_df.iloc[0])    # DEBUG
-    return
+    ds_df = downscale_snow.downscale_stations(geo_nc, agg3_fname)#.sort_values('downscaled_snow')
+#    ds_df = ds_df[ds_df.station == 'AK9146']    # DEBUG
+#    print(ds_df.iloc[0])    # DEBUG
+#    return
 
     ds_df = ds_df[ds_df.snowW.notna()]
-    ds_df = ds_df[ds_df.downscaled_snow.notna()]
+    ds_df = ds_df[ds_df.snowI4.notna()]
 
 
     print('=====================================')
@@ -77,12 +77,12 @@ def main():
 #    print(data_df.columns)
 
     print(ds_df[ds_df.station=='AK9146'])
-#    print(ds_df.sort_values('downscaled_snow'))
+#    print(ds_df.sort_values('snowI4'))
 #    print(data_df.sort_values('snow_amount_kgm2'))
 
     ddf = data_df[['station', 'snow_amount_kgm2', 'snow_depth_m']]
     df = ds_df.merge(ddf, on='station')
-    df = df[['station', 'station_name', 'lat', 'lon', 'elev_m', 'snowW', 'downscaled_snow', 'snow_amount_kgm2', 'snow_depth_m']]
+    df = df[['station', 'station_name', 'lat', 'lon', 'elev_m', 'snowW', 'snowI', 'snowI4', 'snow_amount_kgm2', 'snow_depth_m']]
     df.to_pickle(config.HARNESS / 'outputs/x.pik.gz')
     print(df)
     print(df.columns)
