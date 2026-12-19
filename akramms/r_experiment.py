@@ -330,7 +330,8 @@ def r_curvesnow(exp_mod, snow_fname, idom, jdom, return_period):
 
     def action(tdir):
         downscale_snow.downscale_acsnow_lapsecurve(
-            snow_fname, exp_mod.wrf_geo_nc, dem_tif, ofname)
+            snow_fname, lapse_curve_ifname, exp_mod.wrf_geo_nc, dem_tif, ofname)
 
-    return make.Rule(action, inputs, [ofname])
+    rule = make.Rule(action, inputs, [ofname])
+    return rule
 # -----------------------------------------------------------------------

@@ -823,7 +823,7 @@ def r_downscale_objective_row(agg3_fname, jdom, ofname, resI=10):
     #        print(x)
     #        print(type(x))
     #        return
-            print('xxxxxxxxxx ', df.dem.map(lambda demx: not np.isnan(demx).all()))
+#            print('xxxxxxxxxx ', df.dem.map(lambda demx: not np.isnan(demx).all()))
             df = df[df.dem.map(lambda demx: not np.isnan(demx).all())]    # Elimiate null boundaries
             print(df)
             os.makedirs(ofname.parents[0], exist_ok=True)
@@ -1233,6 +1233,10 @@ def ij_centers(xx, yy, gridW):
     oxx, oyy = gridW.to_xy(oii, ojj, center=True)
     delta_x = oxx - np.repeat(xx[:, np.newaxis], 4, axis=len(oshape)-1)
     delta_y = oyy - np.repeat(yy[:, np.newaxis], 4, axis=len(oshape)-1)
+    dxy = gridW.dx * gridW.dy
+
+
+
     diff = delta_x - delta_y
     distance = np.sqrt(diff*diff)    # Distance from each cell center
     print('------ distance')
@@ -1385,41 +1389,49 @@ def downscale_acsnow_lapsecurve(snow_tif, lapse_curve_fname, geo_nc, dem_tif, of
     iiWr,jjWr = gridW.xy_to_ijr(xxW, yyW)
 
     # Get basic W gridcell for each I gridcell
-    iiW = ii0W = np.floor(iiWr).astype('i')
-    jjW = jj0W = np.floor(jjWr).astype('i')
+    ii0W = np.floor(iiWr).astype('i')
+    jj0W = np.floor(jjWr).astype('i')
 
     # Get weights for bilinear interpolation
-    ii1 = np.ceil(iiWr).astype('i')
-    jj1 = np.ceil(jjWr).astype('i')
+    ii1W = np.ceil(iiWr).astype('i')
+    jj1W = np.ceil(jjWr).astype('i')
     oshape = elevI.shape + (4,)
+
+#    print('shapes ', elevI.shape, oshape, ii0W.shape, iiI.shape)
 
     # (i,j) of nearest cell centers
     oiiW4 = nearest_iiW4 = np.zeros(oshape, dtype='i')
     ojjW4 = nearest_jjW4 = np.zeros(oshape, dtype='i')
 
-    oiiW4[:,0] = ii0
-    oiiW4[:,1] = ii1
-    oiiW4[:,2] = ii0
-    oiiW4[:,3] = ii1
+#    print('xxx589xxxx ', oiiW4.shape, oiiW4[...,0].shape, oiiW4[:,:,0].shape)
 
-    ojjW4[:,0] = jj0
-    ojjW4[:,1] = jj0
-    ojjW4[:,2] = jj1
-    ojjW4[:,3] = jj1
+    oiiW4[...,0] = ii0W
+    oiiW4[...,1] = ii1W
+    oiiW4[...,2] = ii0W
+    oiiW4[...,3] = ii1W
+
+    ojjW4[...,0] = jj0W
+    ojjW4[...,1] = jj0W
+    ojjW4[...,2] = jj1W
+    ojjW4[...,3] = jj1W
 
     # Convert cell centers to (x,y)
     oxxW4, oyyW4 = gridW.to_xy(oiiW4, ojjW4, center=True)
-    delta_xW4 = oxxW - np.repeat(xxW[:, np.newaxis], 4, axis=len(oshape)-1)
-    delta_yW4 = oyyW - np.repeat(yyW[:, np.newaxis], 4, axis=len(oshape)-1)
+    delta_xW4 = oxxW4 - np.repeat(xxW[..., np.newaxis], 4, axis=len(oshape)-1)
+    delta_yW4 = oyyW4 - np.repeat(yyW[..., np.newaxis], 4, axis=len(oshape)-1)
+#    print('shape2 ', oxxW4.shape, delta_xW4.shape)
+#    raise ValueError(34)
+
     diffW4 = delta_xW4 - delta_yW4
     distanceW4 = np.sqrt(diffW4 * diffW4)    # Distance from each cell center
     weightsW4 = distanceW4 / np.sum(distanceW4, axis=len(oshape)-1, keepdims=True)    # Normalize four cell center weights to 1
 
     # Repeat elev for use in downscaling and weights
-    elevW4 = np.repeat(elevI, 4, axis=len(oshape)-1)
+    elevW4 = np.repeat(elevI[..., np.newaxis], 4, axis=len(oshape)-1)
     snowW4 = ds_fn(ojjW4, oiiW4, elevW4)
 
     # Sum snow * weights for final downscaled value.
     snowI = np.sum(snowW4 * weightsW4, axis=len(oshape)-1)
 
+    os.makedirs(ofname.parents[0])
     gdalutil.write_raster(ofname, gridI, snowI, ds_fn.snow_nd, type=gdal.GDT_Float32)
