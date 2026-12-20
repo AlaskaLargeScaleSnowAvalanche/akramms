@@ -176,18 +176,18 @@ def add_combo(makefile, combo):
         snow_fname = config.HARNESS / 'outputs/wrf_era5_agg3' / f'acsnow_agg3_4km_1940_2023_{combo.return_period:03d}.tif'
         sx3I_tif = makefile.add(r_experiment.r_curvesnow(
             exp_mod, snow_fname, combo.idom, combo.jdom, combo.return_period)).outputs[0]
-    elif combo.downscale_algo == 'sclapse':
-        snow_fname = config.HARNESS / 'outputs/wrf_era5_agg3' / f'acsnow_agg3_4km_1940_2023_{combo.return_period:03d}.tif'
-        sx3I_tif = makefile.add(r_experiment.r_scsnow(
-            exp_mod, snow_fname, combo.idom, combo.jdom, combo.return_period)).outputs[0]
+#    elif combo.downscale_algo == 'sclapse':
+#        snow_fname = config.HARNESS / 'outputs/wrf_era5_agg3' / f'acsnow_agg3_4km_1940_2023_{combo.return_period:03d}.tif'
+#        sx3I_tif = makefile.add(r_experiment.r_scsnow(
+#            exp_mod, snow_fname, combo.idom, combo.jdom, combo.return_period)).outputs[0]
+    elif combo.downscale_algo == 'lapse':
+        makefile.add(r_experiment.r_dfcA(exp_mod))
+        snow_fname = config.HARNESS / 'outputs/wrf_fut_agg3' / f'acsnow_agg3_4km_2070_2099_{combo.return_period:03d}.tif'
+        sx3I_tif = makefile.add(r_experiment.r_snow(
+        exp_mod, combo.snow_dataset, combo.downscale_algo,
+        combo.era, combo.idom, combo.jdom)).outputs[0]
     else:
-        if combo.downscale_algo == 'lapse':
-            makefile.add(r_experiment.r_dfcA(exp_mod))
-            snow_fname = config.HARNESS / 'outputs/wrf_fut_agg3' / f'acsnow_agg3_4km_2070_2099_{combo.return_period:03d}.tif'
-            sx3I_tif = makefile.add(r_experiment.r_snow(
-            exp_mod, combo.snow_dataset, combo.downscale_algo,
-            combo.era, combo.idom, combo.jdom)).outputs[0]
-
+        raise ValueError(f'Illegal downscale_algo: {combo.downscale_algo}')
 
 
     # Convert Combo to a scene_dir / scen_args
@@ -309,6 +309,19 @@ def myfn():
     print('mmmmyfn')
     return
 
+
+def road_outlines():
+    roads_zip = config.HARNESS / 'data' / 'fischer' / 'AKDOTRoads_Albers_Clipped.zip'
+    df = geopandas.read_file(f'zip://{roads_zip}')
+    cutout_fn = lambda road_tiles: list((idom,jdom) for idom,jdom in road_tiles if idom >= 74 and idom <= 100) 
+    yield df, cutout_fn
+    # Cut out extra roads in Southeast and Aleutians
+
+
+    roads_zip = config.HARNESS / 'data' / 'wolken' / 'AdditionalAvalancheRoads_Albers.zip'
+    df = geopandas.read_file(f'zip://{roads_zip}')
+    yield df, lambda x: x    # Cut out nothing
+
 # Different subsets of combos to try when running the experiment
 def _full(segments):
     """Yields the combos for the FULL experiment.
@@ -322,6 +335,23 @@ def _full(segments):
     limit_set = set(zip(df.idom, df.jdom))
 
     tiles = dict()
+
+    # Add super high priority tiles, roads we want done now.
+    tiles.update((ijdom,None) for ijdom in 
+        ((94,33), (94,34), (95,37), (81,35), (81,36), (81,37), (80,35), (82,39), (81,39), (80,40)))
+
+    # Add the road / rail belt
+    if 'roads' in segments:
+
+        for df,cutout_fn in road_outlines():
+            df['geometry'] = df.geometry.map(lambda shp: shp.buffer(7000))    # Add 7km margin around road
+            roads_mlines = shapely.ops.unary_union(list(df.geometry))
+            df = gridD.intersecting_tiles(roads_mlines)
+            road_tiles = list(zip(df.idom, df.jdom))
+            road_tiles = cutout_fn(road_tiles)
+        #    road_tiles = list((idom,jdom) for idom,jdom in road_tiles if jdom >= 26)    # Cut out everything north of Fairbanks    
+            tiles.update((ijdom,None) for ijdom in road_tiles if ijdom not in tiles)
+
 
     if 'central' in segments:
         # Add the Talkeeta Mountains
@@ -347,21 +377,6 @@ def _full(segments):
         new_tiles = list(zip(df.idom, df.jdom))
         avoid = {(74,53), (75,52), (75,51), (76,50), (77,49),}    # Extraneous tiles to remove
         tiles.update((ijdom,None) for ijdom in new_tiles if (ijdom not in avoid) and (ijdom not in tiles))
-
-    # Add the road / rail belt
-    if 'roads' in segments:
-#        roads_zip = config.HARNESS / 'data' / 'fischer' / 'AlaskaRoad_Albers2.zip'
-        roads_zip = config.HARNESS / 'data' / 'fischer' / 'AKDOTRoads_Albers_Clipped.zip'
-
-
-        df = geopandas.read_file(f'zip://{roads_zip}')
-        df['geometry'] = df.geometry.map(lambda shp: shp.buffer(7000))    # Add 7km margin around road
-        roads_mlines = shapely.ops.unary_union(list(df.geometry))
-        df = gridD.intersecting_tiles(roads_mlines)
-        road_tiles = list(zip(df.idom, df.jdom))
-        road_tiles = list((idom,jdom) for idom,jdom in road_tiles if idom >= 74 and idom <= 100)    # Cut out extra roads in Southeast and Aleutians
-    #    road_tiles = list((idom,jdom) for idom,jdom in road_tiles if jdom >= 26)    # Cut out everything north of Fairbanks    
-        tiles.update((ijdom,None) for ijdom in road_tiles if ijdom not in tiles)
 
     # Add Alsaka and St. Elias ranges by hand
     if 'mountains' in segments:
