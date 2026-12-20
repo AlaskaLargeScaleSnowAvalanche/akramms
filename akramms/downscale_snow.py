@@ -1200,7 +1200,52 @@ def r_mean_curve(geo_and_data):
 
 # ------------------------------------------------------------------------
 
-# TODO: Restore ij_centers() from git
+def ij_centers(xxW, yyW, gridW, dem, renormalize_nans=True):
+    # Convert (x,y) in gridW's CRS back to real-number (i,j) for gridW
+    iiWr,jjWr = gridW.xy_to_ijr(xxW, yyW)
+
+    # Lower and upper bound
+    jj0W = np.floor(jjWr).astype('i')
+    ii0W = np.floor(iiWr).astype('i')
+    jj1W = np.ceil(jjWr).astype('i')
+    ii1W = np.ceil(iiWr).astype('i')
+
+    oshape = xxW.shape + (2,2)
+
+    # Indices for the weights (of the four cell centers)
+    ojj = np.zeros(oshape, dtype='i')
+    ojj[...,0,0] = jj0W
+    ojj[...,0,1] = jj0W
+    ojj[...,1,0] = jj1W
+    ojj[...,1,1] = jj1W
+
+    oii = np.zeros(oshape, dtype='i')
+    oii[...,0,0] = ii0W
+    oii[...,0,1] = ii1W
+    oii[...,1,0] = ii0W
+    oii[...,1,1] = ii1W
+
+    # Weights
+    # https://en.wikipedia.org/wiki/Bilinear_interpolation
+    weights = np.zeros(oshape)
+    weights[...,0,0] = (jj1W - jjWr) * (ii1W - iiWr)
+    weights[...,0,1] = (jj1W - jjWr) * (iiWr - ii0W)
+    weights[...,1,0] = (jjWr - jj0W) * (ii1W - iiWr)
+    weights[...,1,1] = (jjWr - jj0W) * (iiWr - ii0W)
+
+    if renormalize_nans:    # Renormalize weights to account for missing cells
+        # Zero out weights where gridcell has NaN elevation
+        for j3 in range(0,1):
+            for i3 in range(0,1):
+                weights[...,j3,i3] *= ~np.isnan(dem[ojj[...,j3,i3], oii[...,j3,i3]])
+
+        # Renormalize weights with some zeroed
+        suminv = 1. / np.sum(weights, axis=(-2,-1))
+        for j3 in range(0,1):
+            for i3 in range(0,1):
+                weights[...,j3,i3] *= suminv
+
+    return oii, ojj, weights
 
 def _inbounds(iis, ni):
     return all((ii >= 0 and ii < ni) for ii in iis)
@@ -1234,8 +1279,13 @@ def downscale_stations(geo_nc, agg3_fname):
 #    jj = gridW.ny - 1 - jj
     df['ji'] = [(j, i) for j,i in zip(jj,ii)]
 
-    icenters, jcenters, weights = ij_centers(xx, yy, gridW)    # Has an added dimension of (4,) on the front  (TODO: It should be on the small end)
+    icenters, jcenters, weights = ij_centers(xx, yy, gridW, None, renormalize_nans=False)    # Appended dimension of (2,2)
 #    jcenters = gridW.ny - 1 - jcenters
+
+    # Merge last two dimensions: (, 2, 2) --> (, 4)
+    icenters = icenters.reshape(*icenters.shape[:-2], -1)
+    jcenters = jcenters.reshape(*jcenters.shape[:-2], -1)
+    weights = weights.reshape(*weights.shape[:-2], -1)
 
     df['icenters'] = list(icenters)    # Turns the last dimension of 4 into an array within each Pandas cell
     df['jcenters'] = list(jcenters)
@@ -1338,49 +1388,7 @@ def downscale_acsnow_lapsecurve(snow_tif, lapse_curve_fname, geo_nc, dem_tif, of
     transformer = pyproj.Transformer.from_crs(icrs, ocrs, always_xy=True)
     xxW, yyW = transformer.transform(xxI, yyI)
 
-    # Convert (x,y) in gridW's CRS back to real-number (i,j) for gridW
-    iiWr,jjWr = gridW.xy_to_ijr(xxW, yyW)
-
-    # Lower and upper bound
-    jj0W = np.floor(jjWr).astype('i')
-    ii0W = np.floor(iiWr).astype('i')
-    jj1W = np.ceil(jjWr).astype('i')
-    ii1W = np.ceil(iiWr).astype('i')
-
-    oshape = elevI.shape + (2,2)
-
-    # Indices for the weights (of the four cell centers)
-    ojj = np.zeros(oshape, dtype='i')
-    ojj[...,0,0] = jj0W
-    ojj[...,0,1] = jj0W
-    ojj[...,1,0] = jj1W
-    ojj[...,1,1] = jj1W
-
-    oii = np.zeros(oshape, dtype='i')
-    oii[...,0,0] = ii0W
-    oii[...,0,1] = ii1W
-    oii[...,1,0] = ii0W
-    oii[...,1,1] = ii1W
-
-    # Weights
-    # https://en.wikipedia.org/wiki/Bilinear_interpolation
-    weights = np.zeros(oshape)
-    weights[...,0,0] = (jj1W - jjWr) * (ii1W - iiWr)
-    weights[...,0,1] = (jj1W - jjWr) * (iiWr - ii0W)
-    weights[...,1,0] = (jjWr - jj0W) * (ii1W - iiWr)
-    weights[...,1,1] = (jjWr - jj0W) * (iiWr - ii0W)
-
-    if True:    # Renormalize weights to account for missing cells
-        # Zero out weights where gridcell has NaN elevation
-        for j3 in range(0,1):
-            for i3 in range(0,1):
-                weights[...,j3,i3] *= ~np.isnan(dem[ojj[...,j3,i3], oii[...,j3,i3]])
-
-        # Renormalize weights with some zeroed
-        suminv = 1. / np.sum(weights, axis=(-2,-1))
-        for j3 in range(0,1):
-            for i3 in range(0,1):
-                weights[...,j3,i3] *= suminv
+    oii,ojj,weights = ij_centers(xxW, yyW, gridW, dem)
     
     # Repeat elev for use in downscaling and weights
 #    elevW4 = np.repeat(elevI[..., np.newaxis, np.newaxis], 2, axis=(-2,-1))

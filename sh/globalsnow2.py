@@ -83,7 +83,8 @@ def main():
     ddf = data_df[['station', 'snow_amount_kgm2', 'snow_depth_m']]
     df = ds_df.merge(ddf, on='station')
     df = df[['station', 'station_name', 'lat', 'lon', 'elev_m', 'snowW', 'snowI', 'snowI4', 'snow_amount_kgm2', 'snow_depth_m']]
-    df.to_pickle(config.HARNESS / 'outputs/x.pik.gz')
+    df.to_pickle(config.HARNESS / 'outputs/station_snow.pik.gz')
+    df.to_csv(config.HARNESS / 'outputs/station_snow.csv')
     print(df)
     print(df.columns)
 
