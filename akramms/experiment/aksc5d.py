@@ -173,9 +173,11 @@ def add_combo(makefile, combo):
 
     # Snow downscaling
     if combo.downscale_algo == 'curvelapse':
-        snow_fname = config.HARNESS / 'outputs/wrf_era5_agg3' / f'acsnow_agg3_4km_1940_2023_{combo.return_period:03d}.tif'
-        sx3I_tif = makefile.add(r_experiment.r_curvesnow(
-            exp_mod, snow_fname, combo.idom, combo.jdom, combo.return_period)).outputs[0]
+#        snow_fname = config.HARNESS / 'outputs/wrf_era5_agg3' / f'acsnow_agg3_4km_1940_2023_{combo.return_period:03d}.tif'
+#        sx3I_tif = makefile.add(r_experiment.r_curvesnow(
+#            exp_mod, snow_fname, combo.idom, combo.jdom, combo.return_period)).outputs[0]
+        sx3I_tif = r_experiment.add_curvesnow_rules(makefile, exp_mod, combo, wrf_geo_nc, resolution)
+
 #    elif combo.downscale_algo == 'sclapse':
 #        snow_fname = config.HARNESS / 'outputs/wrf_era5_agg3' / f'acsnow_agg3_4km_1940_2023_{combo.return_period:03d}.tif'
 #        sx3I_tif = makefile.add(r_experiment.r_scsnow(

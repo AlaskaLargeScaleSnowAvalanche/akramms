@@ -335,3 +335,32 @@ def r_curvesnow(exp_mod, snow_fname, idom, jdom, return_period):
     rule = make.Rule(action, inputs, [ofname])
     return rule
 # -----------------------------------------------------------------------
+def add_curvesnow_rules(makefile, exp_mod, combo, geo_nc, resI):
+    snow_fname = config.HARNESS / 'outputs/wrf_era5_agg3' / f'acsnow_agg3_4km_1940_2023_{combo.return_period:03d}.tif'
+    agg3_fname = snow_fname    # Synonym
+
+    # -------------- Rules to create the lapse curve. This is only run ONCE per WRF run.
+    # Create the continuity objective function for downscaling... done by extracting
+    # 10m gridcells near the boundaries of each 4km gridcell.  This is done
+    # once per j row to aid in parallelization.
+    downscale_snow.add_downscale_objective(makefile, agg3_fname, resI=resI)
+
+    # Consolide all the individual j rows into one file
+    rule = downscale_snow.r_consolidate_objective(agg3_fname, resI=resI)
+    makefile.add(rule)
+
+    # Determine the lapse curve by optimizing continuity
+    rule = downscale_snow.r_lapse_curve(geo_nc, agg3_fname)
+    makefile.add(rule)
+
+    # For validation, spatially plot the places where there is
+    # mismatch between WRF gridcells.
+    rule = plot_downscale.r_plot_downerr(geo_nc, agg3_fname)
+    makefile.add(rule)
+
+    # ------------- Rule to downscale. This is run per combo
+    # Do the actual downscaling
+    sx3I_tif = makefile.add(r_experiment.r_curvesnow(
+        exp_mod, snow_fname, combo.idom, combo.jdom, combo.return_period)).outputs[0]
+
+    return sx3I_tif
