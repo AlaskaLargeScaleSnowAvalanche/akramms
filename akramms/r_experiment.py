@@ -8,7 +8,7 @@ import shapely,geopandas,pyproj
 import pandas as pd
 from uafgi.util import make,gisutil,gdalutil,shputil
 from akramms import config
-from akramms import downscale_snow
+from akramms import downscale_snow, plot_downscale
 #from akramms import d_ifsar, d_usgs_landcover
 
  # -----------------------------------------------------
@@ -360,7 +360,7 @@ def add_curvesnow_rules(makefile, exp_mod, combo, geo_nc, resI):
 
     # ------------- Rule to downscale. This is run per combo
     # Do the actual downscaling
-    sx3I_tif = makefile.add(r_experiment.r_curvesnow(
+    sx3I_tif = makefile.add(r_curvesnow(
         exp_mod, snow_fname, combo.idom, combo.jdom, combo.return_period)).outputs[0]
 
     return sx3I_tif
