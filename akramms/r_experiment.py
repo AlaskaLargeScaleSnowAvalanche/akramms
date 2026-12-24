@@ -335,8 +335,8 @@ def r_curvesnow(exp_mod, snow_fname, idom, jdom, return_period):
     rule = make.Rule(action, inputs, [ofname])
     return rule
 # -----------------------------------------------------------------------
-def add_curvesnow_rules(makefile, exp_mod, combo, geo_nc, resI):
-    snow_fname = config.HARNESS / 'outputs/wrf_era5_agg3' / f'acsnow_agg3_4km_1940_2023_{combo.return_period:03d}.tif'
+def add_curvesnow_rules(makefile, exp_mod, combo, geo_nc, snow_fname, resI):
+#    snow_fname = config.HARNESS / 'outputs/wrf_era5_agg3' / f'acsnow_agg3_4km_1940_2023_{combo.return_period:03d}.tif'
     agg3_fname = snow_fname    # Synonym
 
     # -------------- Rules to create the lapse curve. This is only run ONCE per WRF run.

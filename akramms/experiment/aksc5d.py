@@ -27,6 +27,9 @@ resolution = 10    # 10m resolution for our DEM
 pra_resolution = 5    # Use 5m DEM when computing PRAs
 snow_density = 300    # [kg m-3], used for mosaic
 
+
+
+
 # File describing WRF geometry, grid, etc.
 wrf_geo_nc = config.HARNESS / 'data' / 'waigl' / 'wrf_era5' / '04km' / 'invar' / 'geo_em.d02.nc'
 
@@ -68,10 +71,10 @@ experiment_region_shp = f'/vsizip/{experiment_region_zip}/Alaska_1%3A250%2C000.s
 
 # Schema of top-level tuple describing a single trial.
 combo_schema = schema.Schema({
-    'snow_dataset': schemautil.EnumField(
-        {'ccsm', 'cfsr', 'gfdl'},
-        "Available WRF Dataset to use in obtaining snow data"),
-    'era': schemautil.EnumField({'past','future'},
+#    'snow_dataset': schemautil.EnumField(
+#        {'ccsm', 'cfsr', 'gfdl'},
+#        "Available WRF Dataset to use in obtaining snow data"),
+    'era': schemautil.EnumField({'past','fut'},
         "First year of snow dataset to accumulate over"),
     'downscale_algo': schemautil.EnumField(
         {'select', 'lapse', 'curvelapse'},    # lapse=SE Alaska; curvelapse=SC Alaska.  Input & procedures are different.
@@ -94,7 +97,7 @@ combo_keys = list(combo_schema.schema.keys())
 _Combo = collections.namedtuple('Combo', combo_keys)
 class Combo(_Combo):
     def base_str(self):
-        return f'{self.snow_dataset}-{self.era}-{self.downscale_algo}-{self.forest}-{self.return_period}'
+        return f'{self.era}-{self.downscale_algo}-{self.forest}-{self.return_period}'
     def __repr__(self):
         return f'{self.base_str()}-{self.idom:03d}-{self.jdom:03d}'
 
@@ -110,11 +113,11 @@ def snowfile(return_period, idom, jdom):
 
     return pathlib.Path(ofname)
 
-def combo_to_snowfile_args(combo):
-    return (
-        combo.snow_dataset,
-        combo.era, combo.downscale_algo,
-        combo.return_period, combo.idom, combo.jdom)
+#def combo_to_snowfile_args(combo):
+#    return (
+#        combo.snow_dataset,
+#        combo.era, combo.downscale_algo,
+#        combo.return_period, combo.idom, combo.jdom)
 
 
 
@@ -127,7 +130,7 @@ _root_dir = {
 def combo_to_scenedir(combo, scenetype='x'):
     root_dir, stype = _root_dir[scenetype]
 
-    trial_name = f'{name}-{combo.snow_dataset}-{combo.era}-{combo.downscale_algo}-{combo.forest}-{combo.return_period}'
+    trial_name = f'{name}-{combo.era}-{combo.downscale_algo}-{combo.forest}-{combo.return_period}'
     scene_name = f'{stype}-{combo.idom:03d}-{combo.jdom:03d}'    # Underscores would confuse things
 
     ret = root_dir / 'db' / trial_name / scene_name
@@ -151,6 +154,17 @@ def add_dem(makefile, idom, jdom, sanity_check=True, folder='dem', resolution=re
     exp_mod = sys.modules[__name__]    # This module
     return makefile.add(r_experiment.r_ifsar(exp_mod, idom, jdom, sanity_check=sanity_check, folder=folder, resolution=resolution)).outputs[0]
 
+def geo_and_snow(combo):
+    if combo.era == 'past':
+        geo_nc = config.HARNESS / 'data/waigl/wrf_era5/04km/invar/geo_em.d02.nc'
+        snow_tif = config.HARNESS / 'outputs/wrf_era5_agg3' / f'acsnow_agg3_4km_1940_2023_{combo.return_period:03d}.tif'
+    elif combo.era == 'fut':
+        geo_nc = config.HARNESS / 'data/hutton/wrf_fut/geo_em_files/geo_em_4km.nc'
+        snow_tif = config.HARNESS / 'outputs/wrf_fut_agg3' / f'acsnow_agg3_4km_2013_2100_{combo.return_period:03d}.tif'
+    else:
+        raise ValueError(f'Illegal era: {combo.era}  {combo}')
+    return geo_nc, snow_tif
+
 def add_combo(makefile, combo, max_step=999):
     """Adds rules needed to set up (and also run) a trial. (step1)"""
 
@@ -173,21 +187,9 @@ def add_combo(makefile, combo, max_step=999):
 
     # Snow downscaling
     if combo.downscale_algo == 'curvelapse':
-#        snow_fname = config.HARNESS / 'outputs/wrf_era5_agg3' / f'acsnow_agg3_4km_1940_2023_{combo.return_period:03d}.tif'
-#        sx3I_tif = makefile.add(r_experiment.r_curvesnow(
-#            exp_mod, snow_fname, combo.idom, combo.jdom, combo.return_period)).outputs[0]
-        sx3I_tif = r_experiment.add_curvesnow_rules(makefile, exp_mod, combo, wrf_geo_nc, resolution)
+        geo_nc, snow_fname = geo_and_snow(combo)
+        sx3I_tif = r_experiment.add_curvesnow_rules(makefile, exp_mod, combo, geo_nc, snow_fname, resolution)
 
-#    elif combo.downscale_algo == 'sclapse':
-#        snow_fname = config.HARNESS / 'outputs/wrf_era5_agg3' / f'acsnow_agg3_4km_1940_2023_{combo.return_period:03d}.tif'
-#        sx3I_tif = makefile.add(r_experiment.r_scsnow(
-#            exp_mod, snow_fname, combo.idom, combo.jdom, combo.return_period)).outputs[0]
-    elif combo.downscale_algo == 'lapse':
-        makefile.add(r_experiment.r_dfcA(exp_mod))
-        snow_fname = config.HARNESS / 'outputs/wrf_fut_agg3' / f'acsnow_agg3_4km_2070_2099_{combo.return_period:03d}.tif'
-        sx3I_tif = makefile.add(r_experiment.r_snow(
-            exp_mod, combo.snow_dataset, combo.downscale_algo,
-            combo.era, combo.idom, combo.jdom)).outputs[0]
     else:
         raise ValueError(f'Illegal downscale_algo: {combo.downscale_algo}')
 
@@ -446,7 +448,6 @@ def _full(segments):
 
 
     # Generate set of trials
-    snow = 'ccsm'
     downscale_algo = 'curvelapse'
 #    for return_periods in [[30,300], [10,100]]:
     for return_periods in [[30,300, 10,100]]:
@@ -454,7 +455,7 @@ def _full(segments):
             for era in ['past']:    # also 'future'
                 for return_period in return_periods:
                     for forest in ('NoFor','For'):
-                        yield Combo(snow, era, downscale_algo, forest, return_period, idom, jdom)
+                        yield Combo(era, downscale_algo, forest, return_period, idom, jdom)
 
 
 def full():
@@ -484,14 +485,13 @@ def full1():
 
 def one():
     # Generate set of trials
-    snow = 'ccsm'
     downscale_algo = 'curvelapse'
     idom,jdom = (83,40)
     era = 'past'
     return_period = 30
 #    forest = 'NoFor'
     for forest in ('NoFor','For'):
-        yield Combo(snow, era, downscale_algo, forest, return_period, idom, jdom)
+        yield Combo(era, downscale_algo, forest, return_period, idom, jdom)
 
 def anchorage_tiles():
     tiles = [(84,41), (85,41)]    #Priority tiles where we have info
@@ -505,22 +505,19 @@ def anchorage_tiles():
 
 def anchorage():
     """Municipality of Anchorage"""
-    snow = 'ccsm'
     downscale_algo = 'curvelapse'
-    era = 'past'
 
-    for idom,jdom in anchorage_tiles():
-#        for return_period in (30,):    # DEBUG
-        for return_period in (10,30,100,300):
-            for forest in ('NoFor','For'):
-                yield Combo(snow, era, downscale_algo, forest, return_period, idom, jdom)
+    for era in ('past', 'fut'):
+        for idom,jdom in anchorage_tiles():
+            for return_period in (10,30,100,300):
+                for forest in ('NoFor','For'):
+                    yield Combo(era, downscale_algo, forest, return_period, idom, jdom)
 
 
 
 
 
 def talkeena():
-    snow = 'ccsm'
     downscale_algo = 'curvelapse'
     era = 'past'
 
@@ -528,7 +525,7 @@ def talkeena():
         for return_period in (30,):    # DEBUG
 #        for return_period in (10,30,100,300):
             for forest in ('NoFor','For'):
-                yield Combo(snow, era, downscale_algo, forest, return_period, idom, jdom)
+                yield Combo(era, downscale_algo, forest, return_period, idom, jdom)
 
 
 
