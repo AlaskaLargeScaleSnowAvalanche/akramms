@@ -682,9 +682,6 @@ def _read_grids(agg3_fname, resI):
 
 def row_files(agg3_fname, gridD):
     return [downscale_objective_row_fname(agg3_fname, jdom) for jdom in range(gridD.ny)]
-#    oroot = agg3_fname.parts[-1][:-4]
-#    odir = config.HARNESS / 'outputs' / 'downscale_objective' / oroot
-#    return [odir / f'{oroot}_{j:02d}.pik.gz' for j in range(gridD.ny)]
 
 
 def add_downscale_objective(makefile, agg3_fname, resI=10):
@@ -844,7 +841,8 @@ def r_downscale_objective_row(agg3_fname, jdom, ofname, resI=10):
 
 # ---------------------------------------------------
 def downscale_objective_row_fname(agg3_fname, jdom):
-    oroot = agg3_fname.parts[-1][:-4]
+    oroot = agg3_fname.parts[-1][:-8]
+
     return config.HARNESS / 'outputs' / 'lapse' / f'{oroot}_downobj' / f'{oroot}_downobj_{jdom:02d}.pik.gz'
 
 def downscale_objective_fname(agg3_fname):
