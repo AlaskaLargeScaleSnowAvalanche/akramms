@@ -31,30 +31,10 @@ geo_and_data = [
     (past_geo, past_data / 'acsnow_agg3_4km_1940_2023_100.tif'),
     (past_geo, past_data / 'acsnow_agg3_4km_1940_2023_300.tif'),
 
-    (fut_geo, fut_data / 'acsnow_agg3_4km_1979_2008_010.tif'),
-    (fut_geo, fut_data / 'acsnow_agg3_4km_1979_2008_030.tif'),
-    (fut_geo, fut_data / 'acsnow_agg3_4km_1979_2008_100.tif'),
-    (fut_geo, fut_data / 'acsnow_agg3_4km_1979_2008_300.tif'),
-    (fut_geo, fut_data / 'acsnow_agg3_4km_1979_2100_010.tif'),
-    (fut_geo, fut_data / 'acsnow_agg3_4km_1979_2100_030.tif'),
-    (fut_geo, fut_data / 'acsnow_agg3_4km_1979_2100_100.tif'),
-    (fut_geo, fut_data / 'acsnow_agg3_4km_1979_2100_300.tif'),
-    (fut_geo, fut_data / 'acsnow_agg3_4km_2009_2038_010.tif'),
-    (fut_geo, fut_data / 'acsnow_agg3_4km_2009_2038_030.tif'),
-    (fut_geo, fut_data / 'acsnow_agg3_4km_2009_2038_100.tif'),
-    (fut_geo, fut_data / 'acsnow_agg3_4km_2009_2038_300.tif'),
-    (fut_geo, fut_data / 'acsnow_agg3_4km_2039_2068_010.tif'),
-    (fut_geo, fut_data / 'acsnow_agg3_4km_2039_2068_030.tif'),
-    (fut_geo, fut_data / 'acsnow_agg3_4km_2039_2068_100.tif'),
-    (fut_geo, fut_data / 'acsnow_agg3_4km_2039_2068_300.tif'),
-    (fut_geo, fut_data / 'acsnow_agg3_4km_2069_2098_010.tif'),
-    (fut_geo, fut_data / 'acsnow_agg3_4km_2069_2098_030.tif'),
-    (fut_geo, fut_data / 'acsnow_agg3_4km_2069_2098_100.tif'),
-    (fut_geo, fut_data / 'acsnow_agg3_4km_2069_2098_300.tif'),
-    (fut_geo, fut_data / 'acsnow_agg3_4km_2070_2099_010.tif'),
-    (fut_geo, fut_data / 'acsnow_agg3_4km_2070_2099_030.tif'),
-    (fut_geo, fut_data / 'acsnow_agg3_4km_2070_2099_100.tif'),
-    (fut_geo, fut_data / 'acsnow_agg3_4km_2070_2099_300.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_2013_2100_010.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_2013_2100_030.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_2013_2100_100.tif'),
+    (fut_geo, fut_data / 'acsnow_agg3_4km_2013_2100_300.tif'),
 ]
 
 #geo_and_data = geo_and_data[:1]    # DEBUG
@@ -93,7 +73,9 @@ def main0():
 
     makefile = make.Makefile()
 
-    for geo_nc, agg3_fname in geo_and_data:
+#    _geo_and_data = geo_and_data[4:]    # DEBUG
+    _geo_and_data = geo_and_data
+    for geo_nc, agg3_fname in _geo_and_data:
 
 #        downscale_snow.add_downscale_objective(makefile, agg3_fname, resI=resI)
 #        gridW, gridI, gridD = downscale_snow._read_grids(agg3_fname, resI)
@@ -103,18 +85,26 @@ def main0():
 
         rule = downscale_snow.r_consolidate_objective(agg3_fname, resI=resI)
         makefile.add(rule)
-
-        rule = downscale_snow.r_lapse_curve(geo_nc, agg3_fname)
-        makefile.add(rule)
-
-        rule = plot_downscale.r_plot_downerr(geo_nc, agg3_fname)
-        makefile.add(rule)
-        print(rule)
+#        print(rule)
 
 
-    rule = downscale_snow.r_mean_curve(geo_and_data)
+    ofname = 'lapsecurve.pik.gz'
+    rule = downscale_snow.r_lapse_curve(_geo_and_data, ofname)
     makefile.add(rule)
     print(rule)
+
+#    return
+
+#        rule = downscale_snow.r_lapse_curve(geo_nc, agg3_fname)
+#        makefile.add(rule)
+#
+#        rule = plot_downscale.r_plot_downerr(geo_nc, agg3_fname)
+#        makefile.add(rule)
+#        print(rule)
+#
+#    rule = downscale_snow.r_mean_curve(geo_and_data)
+#    makefile.add(rule)
+#    print(rule)
 
     makefile.generate('globalsnow2.mk', run=True, ncpu=10)
 
@@ -147,7 +137,7 @@ def mainxxx():
 ##    for lapse_rate in np.linspace(.02, .04, 10):
 #        print(f'Lapse {lapse_rate:0.3f}: {ss:,}')
 
-main()
+main0()
 #prepare_objectives()
 
 

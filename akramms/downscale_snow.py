@@ -846,20 +846,20 @@ def downscale_objective_row_fname(agg3_fname, jdom):
     return config.HARNESS / 'outputs' / 'lapse' / f'{oroot}_downobj' / f'{oroot}_downobj_{jdom:02d}.pik.gz'
 
 def downscale_objective_fname(agg3_fname):
-    oroot = agg3_fname.parts[-1][:-4]
+    oroot = agg3_fname.parts[-1][:-8]
     return config.HARNESS / 'outputs' / 'lapse' / f'{oroot}_downobj.pik.gz'
 
 def lapse_curve_fname(agg3_fname):
-    oroot = agg3_fname.parts[-1][:-4]
+    oroot = agg3_fname.parts[-1][:-8]
     return config.HARNESS / 'outputs' / 'lapse' / f'{oroot}_lapsecurve.pik.gz'
 
 def downerr_fnames(agg3_fname):
-    oroot = agg3_fname.parts[-1][:-4]
+    oroot = agg3_fname.parts[-1][:-8]
     dir = config.HARNESS / 'outputs' / 'lapse' / 'plot'
     return (dir / f'{oroot}_downerr.pdf', dir / f'{oroot}_downerr_cmap.pdf')
 
 def mean_curve_fname(agg3_fname):
-    oroot = agg3_fname.parts[-1][:-4]
+    oroot = agg3_fname.parts[-1][:-8]
     return config.HARNESS / 'outputs' / 'mean' / f'{oroot}_meancurve.pik.gz'
 
 def eval_plot_fname(agg3_fname):
@@ -1125,7 +1125,80 @@ def elevation_bands():
     return elevss
 
 
-def r_lapse_curve(geo_nc, agg3_fname):
+def r_lapse_curve(geo_and_data, ofname):
+    obj_fnames = [downscale_objective_fname(agg3_fname) for _,agg3_fname in geo_and_data]
+
+#    geo_and_objs = {(geo_nc, downscale_objective_fname(agg3_fname)) for geo_nc,agg3_fname in geo_and_data}
+
+    geo_ncs = sorted(set(geo_nc for geo_nc,_ in geo_and_data))
+    agg3_fnames = sorted(set(agg3_fname for _,agg3_fname in geo_and_data))
+    inputs =  geo_ncs + sorted(set(obj for obj in obj_fnames)) + agg3_fnames
+
+#    _downscale_objective_fname = downscale_objective_fname(agg3_fname)
+#    ofname = lapse_curve_fname(agg3_fname)
+
+
+
+
+
+    print(len(geo_and_data))
+    print(len(obj_fnames))
+    for (geo_nc,agg3_fname),obj_fname in zip(geo_and_data, obj_fnames):
+        print(geo_nc, agg3_fname, obj_fname)
+    return
+
+    def action(tdir):
+        geo_and_objs = [(geo_nc, obj_fname) for (geo_nc,_),obj_fname in zip(geo_and_data, obj_fnames)]
+        objs = {obj_fname: Objective(geo_nc, obj_fname) for geo_nc,obj_fname in set(geo_and_objs)}
+
+#        objs = [Objective(geo_nc, obj_fname) for geo_nc,obj_fname in geo_and_objs]
+#        ds_fns = [LinearLapseDownscale(geo_nc, agg3_fname, elev0, elev1, lapse_rate) for agg3_fname in agg3_fnames]
+
+        def eval_lapse_curve(elev0, elev1):
+            def eval_lapse(lapse_rate):
+                obj_dss = [
+                    (objs[obj_fname], LinearLapseDownscale(geo_nc, agg3_fname, elev0, elev1, lapse_rate))
+                    for (geo_nc,agg3_fname),obj_fname in zip(geo_and_data, obj_fnames)]
+                tot_weights = 0
+                tot_mses = 0
+
+                for obj, ds_fn in obj_dss:
+                    weights, mses = obj.evaluate(ds_fn)
+                    tot_weights += np.nansum(weights)
+                    tot_mses += np.nansum(mses)
+
+                mse = tot_mses / tot_weights
+#                mse = np.nansum(mses) / np.nansum(weights)
+                return mse
+            return eval_lapse
+
+#        elev0s = list(np.arange(0,5000,400)) + [10000]
+#        elevss = list(zip(elev0s[:-1], elev0s[1:]))
+
+        rows = list()
+        for elev0,elev1 in elevation_bands():
+            eval_lapse = eval_lapse_curve(elev0,elev1)
+
+            res = scipy.optimize.minimize_scalar(
+                eval_lapse, bounds=(0,0.3), method='bounded', options={'xatol': .001})#xatol=.001)
+            rows.append((elev0, elev1, res.success, res.status, res.fun, res.x, res.nit, res.nfev))
+
+        df = pd.DataFrame(rows, columns=('elev0', 'elev1', 'success', 'status', 'err_sumsq', 'lapse_rate', 'nit', 'nfev'))
+        _pickle_atomic(df, ofname)
+
+    return make.Rule(action, inputs, [ofname])
+
+
+
+
+def r_alllapse_curve(geo_and_data):
+    """Computes a single lapse rate curve for ALL snow files"""
+
+    geo_
+
+#geo_nc, agg3_fname):
+
+
     _downscale_objective_fname = downscale_objective_fname(agg3_fname)
     ofname = lapse_curve_fname(agg3_fname)
 
@@ -1155,6 +1228,12 @@ def r_lapse_curve(geo_nc, agg3_fname):
         _pickle_atomic(df, ofname)
 
     return make.Rule(action, [geo_nc, agg3_fname, _downscale_objective_fname], [ofname])
+
+
+
+
+
+
 
 
 def r_mean_curve(geo_and_data):
