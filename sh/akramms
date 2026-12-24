@@ -531,21 +531,25 @@ def add_run_combo(expmod, makefile, combo, max_step=999):
 
     from akramms import r_pra_post, r_prepare, r_ecog, r_domain_builder, r_ramms1
 
-    # -------------------- Step 2:
+    # -------------------- Steps 2 & 3:
+    # Step 2:
+    #    Downscale Snow files
+    # Step 3:
     # (a) Prepare DEM files, forest files
     # (d) Set up tile directories (AKRAMMS scenes)
 
     # Add the experiment and combos
     # This calls through to r_prepare.prepare_scene_rule()
-    cinfo, scene_args = expmod.add_combo(makefile, combo)    # file_info.ComboInfo
+    xret = expmod.add_combo(makefile, combo, max_step=max_step)    # file_info.ComboInfo
+
+    if max_step <= 2:
+        return
+    cinfo, scene_args = xret
 
     dem_mask_tif = makefile.add(domain_mask.rule(expmod, combo.idom, combo.jdom)).outputs[0]
     dem_filled_file,sinks_file,neighbor1_file = makefile.add(r_domain_builder.neighbor1_rule(
         cinfo.dem_file, os.path.split(cinfo.dem_file)[0], fill_sinks=True)).outputs
 
-
-    if max_step <= 2:
-        return
 
     scene_dir = pathlib.Path(cinfo.scene_dir).resolve()
     scene_args['scene_dir'] = scene_dir
@@ -562,13 +566,13 @@ def add_run_combo(expmod, makefile, combo, max_step=999):
     # Run ArcGIS script + companion code to prepare files for eCognition
     scene_dir_xs = expmod.combo_to_scenedir(combo, 'xs')
     prepare1_outputs = makefile.add(r_prepare.data_prep_PRA1_rule(scene_dir, scene_dir_xs, scene_args)).outputs
-    if max_step <= 3:
+    if max_step <= 4:
         return
 
     prepare2_outputs = makefile.add(
         r_prepare.data_prep_PRA2_rule(scene_dir, scene_dir_xs, combo, scene_args, prepare1_outputs)).outputs
     #print('Number rules ', len(makefile.rule_list))
-    if max_step <= 4:
+    if max_step <= 5:
         return
 
 
@@ -579,7 +583,7 @@ def add_run_combo(expmod, makefile, combo, max_step=999):
 
     # Run eCognition
     makefile.add(r_ecog.rule(scene_dir, scene_args, prepare2_outputs, expmod, combo.idom, combo.jdom, combo.return_period, combo.forest))
-    if max_step <= 5:
+    if max_step <= 6:
         return
 
     # Post-Process eCognition Output (the pra_file)
@@ -588,7 +592,7 @@ def add_run_combo(expmod, makefile, combo, max_step=999):
         scene_dir, scene_args, dem_filled_file, combo.return_period,
         combo.forest, cinfo.snow_file, clip_margin=False))    # clip_margin=False: Allow "overruns" up to Canadian border
 
-    if max_step <= 6:
+    if max_step <= 7:
         return
 
     # and also split into chunks.
@@ -599,14 +603,14 @@ def add_run_combo(expmod, makefile, combo, max_step=999):
             scene_dir, scene_args, combo.forest, expmod.resolution,
             combo.return_period, pra_size)).outputs
 
-    if max_step <= 7:
+    if max_step <= 8:
         return
 
     # Run RAMMS Stage 1 (main chunks, no overruns)
     makefile.add(r_ramms1.combo_rule(
         scene_dir, scene_args['dem_file'], ramms1_inputs, submit=config.auto_submit))
 
-    if max_step <= 8:
+    if max_step <= 9:
         return
 
 

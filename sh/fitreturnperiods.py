@@ -19,7 +19,7 @@ import gridfill
 # aksc5fut4
 RES = 4
 def _single_acsnow_agg3():
-    return d_wrf.single_acsnow_agg3(1979,2100,res=4,dataset='fut')
+    return d_wrf.single_acsnow_agg3(2013,2100,res=4,dataset='fut')
 
 
 #jj,ii = 152,282

@@ -151,7 +151,7 @@ def add_dem(makefile, idom, jdom, sanity_check=True, folder='dem', resolution=re
     exp_mod = sys.modules[__name__]    # This module
     return makefile.add(r_experiment.r_ifsar(exp_mod, idom, jdom, sanity_check=sanity_check, folder=folder, resolution=resolution)).outputs[0]
 
-def add_combo(makefile, combo):
+def add_combo(makefile, combo, max_step=999):
     """Adds rules needed to set up (and also run) a trial. (step1)"""
 
     exp_mod = sys.modules[__name__]    # This module
@@ -186,10 +186,13 @@ def add_combo(makefile, combo):
         makefile.add(r_experiment.r_dfcA(exp_mod))
         snow_fname = config.HARNESS / 'outputs/wrf_fut_agg3' / f'acsnow_agg3_4km_2070_2099_{combo.return_period:03d}.tif'
         sx3I_tif = makefile.add(r_experiment.r_snow(
-        exp_mod, combo.snow_dataset, combo.downscale_algo,
-        combo.era, combo.idom, combo.jdom)).outputs[0]
+            exp_mod, combo.snow_dataset, combo.downscale_algo,
+            combo.era, combo.idom, combo.jdom)).outputs[0]
     else:
         raise ValueError(f'Illegal downscale_algo: {combo.downscale_algo}')
+
+    if max_step <= 2:
+        return
 
 
     # Convert Combo to a scene_dir / scen_args
