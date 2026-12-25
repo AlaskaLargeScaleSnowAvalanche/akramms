@@ -74,6 +74,7 @@ def main0():
     makefile = make.Makefile()
 
 #    _geo_and_data = geo_and_data[4:]    # DEBUG
+#    _geo_and_data = geo_and_data[:4]    # DEBUG
     _geo_and_data = geo_and_data
     for geo_nc, agg3_fname in _geo_and_data:
 

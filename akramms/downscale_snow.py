@@ -1036,6 +1036,9 @@ class LinearLapseDownscale:
         self.gridW,self.snow,snow_nd = gdalutil.read_raster(agg3_fname, data=True)
         self.snow[self.snow == snow_nd] = np.nan
 
+        self.snowmean = np.nanmean(self.snow)
+#        self.snow = self.snow / self.snowmean    # SCALED Lapse Rate
+
         _gridW, wrfdemW, wrfdemW_nd = read_wrfdem(geo_nc)
         wrfdemW[wrfdemW==wrfdemW_nd] = np.nan
         self.wrfdemW = wrfdemW
@@ -1133,19 +1136,8 @@ def r_lapse_curve(geo_and_data, ofname):
     geo_ncs = sorted(set(geo_nc for geo_nc,_ in geo_and_data))
     agg3_fnames = sorted(set(agg3_fname for _,agg3_fname in geo_and_data))
     inputs =  geo_ncs + sorted(set(obj for obj in obj_fnames)) + agg3_fnames
-
-#    _downscale_objective_fname = downscale_objective_fname(agg3_fname)
-#    ofname = lapse_curve_fname(agg3_fname)
-
-
-
-
-
-    print(len(geo_and_data))
-    print(len(obj_fnames))
     for (geo_nc,agg3_fname),obj_fname in zip(geo_and_data, obj_fnames):
         print(geo_nc, agg3_fname, obj_fname)
-    return
 
     def action(tdir):
         geo_and_objs = [(geo_nc, obj_fname) for (geo_nc,_),obj_fname in zip(geo_and_data, obj_fnames)]
