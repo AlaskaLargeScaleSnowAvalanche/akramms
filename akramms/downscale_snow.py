@@ -920,43 +920,18 @@ def _read(ifname):
     return pd.read_pickle(ifname)
 
 class _Downscale:
-    def __init__(self, geo_nc, agg3_fname):
+    def __init__(self, geo_nc, agg3_fname, scaled=False):
         self.gridW,self.snow,snow_nd = gdalutil.read_raster(agg3_fname, data=True)
         self.snow_nd = snow_nd
         self.snow[self.snow == snow_nd] = np.nan
+        if scaled:
+            self.snowmean = np.nanmean(self.snow)
+            self.snow /= self.snowmean
 
         _gridW, wrfdemW, wrfdemW_nd = read_wrfdem(geo_nc)
         wrfdemW[wrfdemW==wrfdemW_nd] = np.nan
         self.wrfdemW = wrfdemW
 
-class LinearLapseDownscale(_Downscale):
-    def __init__(self, geo_nc, agg3_fname, elev0, elev1, lapse_rate=0):
-        super().__init__(self, geo_nc, agg3_fname)
-        self.elev0 = elev0
-        self.elev1 = elev1
-        self.lapse_rate = lapse_rate
-
-
-    def __call__(self, jW, iW, dem):
-        """dem:
-            Hi-res DEM of gridcells that overlap
-        """
-        osnow = np.copy(dem)
-
-        elev0 = self.wrfdemW[jW,iW]
-        snow0 = self.snow[jW,iW]
-
-        # Only count on high elevations
-        dem2 = np.copy(dem)
-        dem2[dem2 < self.elev0] = np.nan
-        dem2[dem2 >= self.elev1] = np.nan
-
-        osnow = snow0 + (dem2 - elev0) * self.lapse_rate    # np.array
-
-#        osnow = np.full(dem.shape, np.nan)
-#        sel = np.logical_not(np.isnan(dem))
-#        osnow[sel] = snow0 - 
-        return osnow
 
 
 
@@ -1004,8 +979,8 @@ def lapse_curve_fn(df):
 
 class CurveDownscale(_Downscale):
     """Applies a lapse curve to downscaling"""
-    def __init__(self, geo_nc, agg3_fname, lapse_curve_df):
-        super().__init__(geo_nc, agg3_fname)
+    def __init__(self, geo_nc, agg3_fname, lapse_curve_df, scaled=False):
+        super().__init__(geo_nc, agg3_fname, scaled=scaled)
         self.lapse_curve_fn = lapse_curve_fn(lapse_curve_df)    # Vectorized
 
     def __call__(self, jW, iW, dem):
@@ -1031,17 +1006,9 @@ class CurveDownscale(_Downscale):
     
 # -----------------------------------------------------------------
 
-class LinearLapseDownscale:
-    def __init__(self, geo_nc, agg3_fname, elev0, elev1, lapse_rate=0):
-        self.gridW,self.snow,snow_nd = gdalutil.read_raster(agg3_fname, data=True)
-        self.snow[self.snow == snow_nd] = np.nan
-
-        self.snowmean = np.nanmean(self.snow)
-#        self.snow = self.snow / self.snowmean    # SCALED Lapse Rate
-
-        _gridW, wrfdemW, wrfdemW_nd = read_wrfdem(geo_nc)
-        wrfdemW[wrfdemW==wrfdemW_nd] = np.nan
-        self.wrfdemW = wrfdemW
+class LinearLapseDownscale(_Downscale):
+    def __init__(self, geo_nc, agg3_fname, elev0, elev1, lapse_rate=0, scaled=False):
+        super().__init__(self, geo_nc, agg3_fname)
         self.elev0 = elev0
         self.elev1 = elev1
         self.lapse_rate = lapse_rate
@@ -1128,7 +1095,7 @@ def elevation_bands():
     return elevss
 
 
-def r_lapse_curve(geo_and_data, ofname):
+def r_lapse_curve(geo_and_data, ofname, scaled=False):
     obj_fnames = [downscale_objective_fname(agg3_fname) for _,agg3_fname in geo_and_data]
 
 #    geo_and_objs = {(geo_nc, downscale_objective_fname(agg3_fname)) for geo_nc,agg3_fname in geo_and_data}
@@ -1149,7 +1116,7 @@ def r_lapse_curve(geo_and_data, ofname):
         def eval_lapse_curve(elev0, elev1):
             def eval_lapse(lapse_rate):
                 obj_dss = [
-                    (objs[obj_fname], LinearLapseDownscale(geo_nc, agg3_fname, elev0, elev1, lapse_rate))
+                    (objs[obj_fname], LinearLapseDownscale(geo_nc, agg3_fname, elev0, elev1, lapse_rate, scaled=scaled))
                     for (geo_nc,agg3_fname),obj_fname in zip(geo_and_data, obj_fnames)]
                 tot_weights = 0
                 tot_mses = 0
@@ -1171,57 +1138,20 @@ def r_lapse_curve(geo_and_data, ofname):
         for elev0,elev1 in elevation_bands():
             eval_lapse = eval_lapse_curve(elev0,elev1)
 
+            if scaled:
+                bounds = (0,0.003)
+                xatol = .00001
+            else:
+                bounds = (0,0.3)
+                xatol = .001
             res = scipy.optimize.minimize_scalar(
-                eval_lapse, bounds=(0,0.3), method='bounded', options={'xatol': .001})#xatol=.001)
+                eval_lapse, bounds=bounds, method='bounded', options={'xatol': xatol})
             rows.append((elev0, elev1, res.success, res.status, res.fun, res.x, res.nit, res.nfev))
 
-        df = pd.DataFrame(rows, columns=('elev0', 'elev1', 'success', 'status', 'err_sumsq', 'lapse_rate', 'nit', 'nfev'))
+        df = pd.DataFrame(rows, columns=('elev0', 'elev1', 'success', 'status', 'err_sumsq', 'scaled_lapse_rate', 'nit', 'nfev'))
         _pickle_atomic(df, ofname)
 
     return make.Rule(action, inputs, [ofname])
-
-
-
-
-def r_alllapse_curve(geo_and_data):
-    """Computes a single lapse rate curve for ALL snow files"""
-
-    geo_
-
-#geo_nc, agg3_fname):
-
-
-    _downscale_objective_fname = downscale_objective_fname(agg3_fname)
-    ofname = lapse_curve_fname(agg3_fname)
-
-    def action(tdir):
-        obj = Objective(geo_nc, _downscale_objective_fname)
-
-        def eval_lapse_curve(elev0, elev1):
-            def eval_lapse(lapse_rate):
-                ds_fn = LinearLapseDownscale(geo_nc, agg3_fname, elev0, elev1, lapse_rate)
-                weights, mses = obj.evaluate(ds_fn)
-                mse = np.nansum(mses) / np.nansum(weights)
-                return mse
-            return eval_lapse
-
-#        elev0s = list(np.arange(0,5000,400)) + [10000]
-#        elevss = list(zip(elev0s[:-1], elev0s[1:]))
-
-        rows = list()
-        for elev0,elev1 in elevation_bands():
-            eval_lapse = eval_lapse_curve(elev0,elev1)
-
-            res = scipy.optimize.minimize_scalar(
-                eval_lapse, bounds=(0,0.3), method='bounded', options={'xatol': .001})#xatol=.001)
-            rows.append((elev0, elev1, res.success, res.status, res.fun, res.x, res.nit, res.nfev))
-
-        df = pd.DataFrame(rows, columns=('elev0', 'elev1', 'success', 'status', 'err_sumsq', 'lapse_rate', 'nit', 'nfev'))
-        _pickle_atomic(df, ofname)
-
-    return make.Rule(action, [geo_nc, agg3_fname, _downscale_objective_fname], [ofname])
-
-
 
 
 
